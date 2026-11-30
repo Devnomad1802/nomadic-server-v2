@@ -41,27 +41,11 @@ import {
   sideField,
   AADHAAR_SIDES,
 } from "../utils/aadhaarStorage.js";
+import { normalizeHostType, missingHostFields, firstMissingDocError, requiredHostFields } from "../utils/hostType.js";
 
-// Field-level, human-readable messages for the required host fields — used to
-// return per-field validation errors the Admin form can highlight.
-const REQUIRED_HOST_FIELDS = {
-  hostName: "Please enter the host's name.",
-  emailAddress: "Please enter the host's email address.",
-  phoneNumber: "Please enter the host's phone number.",
-  bankName: "Please enter the bank name.",
-  accountHolderName: "Please enter the account holder's name.",
-  accountNumber: "Please enter the account number.",
-  ifscCode: "Please enter the IFSC code.",
-};
-
-// Missing required fields as a { field: message } map (empty when all present).
-const missingRequiredHostFields = (src) => {
-  const fields = {};
-  for (const [k, msg] of Object.entries(REQUIRED_HOST_FIELDS)) {
-    if (!src?.[k] || !String(src[k]).trim()) fields[k] = msg;
-  }
-  return fields;
-};
+// Required host fields are now host-type aware — see utils/hostType.js
+// (missingHostFields / requiredHostFields). Independent keeps the full
+// commercial set; Nomadic Crew needs only a name.
 
 // Duplicate email/PAN as a { field: message } map.
 const duplicateHostFields = (dup, { emailAddress, panNumber } = {}) => {
@@ -198,9 +182,16 @@ export const createHost = async (req, res, next) => {
         emergencyContact,
         serviceQuality,
         bankAccounts,
+
+        // Host classification (admin-only). Legacy/blank → INDEPENDENT.
+        hostType,
       } = req.body;
 
-      const missing = missingRequiredHostFields({ hostName, emailAddress, phoneNumber, bankName, accountHolderName, accountNumber, ifscCode });
+      const hostTypeValue = normalizeHostType(hostType);
+
+      // Required text fields depend on the host type. Independent keeps the full
+      // commercial set; Nomadic Crew needs only a name to exist as a profile.
+      const missing = missingHostFields(hostTypeValue, { hostName, emailAddress, phoneNumber, bankName, accountHolderName, accountNumber, ifscCode });
       if (Object.keys(missing).length) {
         // Clean up uploaded files if validation fails
         await cleanupUploadedFiles(req);
@@ -277,22 +268,14 @@ export const createHost = async (req, res, next) => {
         }
       }
 
-      // Validate required documents - All documents are mandatory
-      if (!documents.panCard) {
+      // Required documents depend on host type. INDEPENDENT keeps the four
+      // mandatory commercial documents; NOMADIC_CREW requires none at profile
+      // creation (commercial KYC is decoupled from publishing a Crew profile and
+      // enforced separately before any operational assignment).
+      const docError = firstMissingDocError(hostTypeValue, documents);
+      if (docError) {
         await cleanupUploadedFiles(req);
-        return next(new BadRequest("PAN Card document is required"));
-      }
-      if (!documents.gstCertificate) {
-        await cleanupUploadedFiles(req);
-        return next(new BadRequest("GST Certificate document is required"));
-      }
-      if (!documents.bankPassbook) {
-        await cleanupUploadedFiles(req);
-        return next(new BadRequest("Bank Passbook document is required"));
-      }
-      if (!documents.businessLicense) {
-        await cleanupUploadedFiles(req);
-        return next(new BadRequest("Business License document is required"));
+        return next(new BadRequest(docError));
       }
 
       // RazorpayX contact and fund account creation commented out for now
@@ -326,6 +309,7 @@ export const createHost = async (req, res, next) => {
 
       // Create new host
       const host = new Host({
+        hostType: hostTypeValue,
         hostName,
         phoneNumber,
         completeAddress,
@@ -659,15 +643,35 @@ export const updateHost = async (req, res, next) => {
         delete updateData.bankAccounts;
       }
 
-      // Validate required fields that are being updated (present but blank).
+      // Required fields depend on the host's (possibly changing) type. A Crew
+      // host does not require the commercial/bank fields, so clearing them is OK.
+      const effectiveHostType = normalizeHostType(
+        updateData.hostType !== undefined ? updateData.hostType : existingHost.hostType
+      );
       const updateMissing = {};
-      for (const [k, msg] of Object.entries(REQUIRED_HOST_FIELDS)) {
+      for (const [k, msg] of Object.entries(requiredHostFields(effectiveHostType))) {
         if (updateData[k] !== undefined && !String(updateData[k]).trim()) updateMissing[k] = msg;
       }
       if (Object.keys(updateMissing).length) {
         // Clean up uploaded files if validation fails
         await cleanupUploadedFiles(req);
         return next(new ValidationError(updateMissing));
+      }
+
+      // Classification safety: an Independent host who OWNS live listings cannot
+      // be silently reclassified as Crew — that would orphan their commercial
+      // relationships. Block and require explicit reconciliation (never deletes
+      // any record). Changing INTO Independent, or Crew→Crew, is unaffected.
+      if (
+        updateData.hostType !== undefined &&
+        normalizeHostType(updateData.hostType) === "NOMADIC_CREW" &&
+        normalizeHostType(existingHost.hostType) !== "NOMADIC_CREW"
+      ) {
+        const ownsTrips = await Trips.exists({ host: existingHost._id });
+        if (ownsTrips) {
+          await cleanupUploadedFiles(req);
+          return next(new BadRequest("This host owns experiences and cannot be reclassified as Nomadic Crew until those listings are reassigned. No records were changed."));
+        }
       }
 
       // Check for duplicate email or PAN if they're being updated
@@ -1056,17 +1060,17 @@ export const updateHostPartial = async (req, res, next) => {
         delete updateData.bankAccounts;
       }
 
-      // Validate required fields that are being updated
-      if ((updateData.hostName !== undefined && !updateData.hostName) ||
-          (updateData.emailAddress !== undefined && !updateData.emailAddress) ||
-          (updateData.phoneNumber !== undefined && !updateData.phoneNumber) ||
-          (updateData.bankName !== undefined && !updateData.bankName) ||
-          (updateData.accountHolderName !== undefined && !updateData.accountHolderName) ||
-          (updateData.accountNumber !== undefined && !updateData.accountNumber) ||
-          (updateData.ifscCode !== undefined && !updateData.ifscCode)) {
-        // Clean up uploaded files if validation fails
+      // Validate required fields being updated — gated by the host's (possibly
+      // changing) type. A Crew host does not require commercial/bank fields.
+      const partialType = normalizeHostType(
+        updateData.hostType !== undefined ? updateData.hostType : existingHost.hostType
+      );
+      const partialMissing = Object.keys(requiredHostFields(partialType)).filter(
+        (k) => updateData[k] !== undefined && !String(updateData[k]).trim()
+      );
+      if (partialMissing.length) {
         await cleanupUploadedFiles(req);
-        return next(new BadRequest("hostName, emailAddress, phoneNumber, bankName, accountHolderName, accountNumber, ifscCode are required"));
+        return next(new BadRequest(`${partialMissing.join(", ")} ${partialMissing.length === 1 ? "is" : "are"} required`));
       }
 
       // Remove fields that shouldn't be updated

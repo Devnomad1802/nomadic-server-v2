@@ -57,7 +57,15 @@ const userSchema = mongoose.Schema({
   metaDescription: { type: String, required: false, default: "" },
   seoSlug: { type: String, required: false, default: "" },
   seoTitle: { type: String, required: false, default: "" },
+  // The COMMERCIAL operator / payout beneficiary. Commission, payouts, booking
+  // ownership and financial reporting all key off this — never a Crew member.
   host: { type: mongoose.Schema.Types.ObjectId, ref: 'Host', required: false },
+  // Nomadic Crew members FACILITATING this experience (additive, finance-free).
+  // They accompany/coordinate but do NOT own the listing or receive the
+  // independent payout. Deliberately SEPARATE from `host` so Crew assignment can
+  // never trigger commission, payout or commercial-host permissions. Used only
+  // for the Crew profile's "Join me on my next journey" and operational context.
+  crewHosts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Host' }],
   // Admin review feedback for host trip proposals (rejection reason / requested changes)
   adminFeedback: { type: String, default: "" },
   // Lightweight analytics: public detail-page views (additive)

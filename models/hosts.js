@@ -191,6 +191,19 @@ const hostSchema = mongoose.Schema(
     // Where this record came from: admin-created vs host self-onboarding.
     source: { type: String, enum: ["admin", "onboarding"], default: "admin" },
 
+    // Host classification (Nomadic Crew integration — additive, back-compat).
+    // INDEPENDENT = the existing commercial experience host (full KYC, own
+    // listings, marketplace payouts). NOMADIC_CREW = a personality-first
+    // community host who may facilitate experiences without owning the listing
+    // or receiving the independent payout. Defaults to INDEPENDENT, so every
+    // existing record keeps its current behaviour with no migration. Only an
+    // authorized admin may set/change this (never the host themselves).
+    hostType: {
+      type: String,
+      enum: ["INDEPENDENT", "NOMADIC_CREW"],
+      default: "INDEPENDENT",
+    },
+
     // ── Host Onboarding portal — additive optional fields (map 1:1 with the
     // onboarding form; all optional so existing hosts/flows are untouched). ──
     displayName: { type: String },
