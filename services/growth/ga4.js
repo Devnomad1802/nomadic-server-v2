@@ -75,6 +75,27 @@ export async function realtimeReport() {
   return { active, window: "Last 30 minutes" };
 }
 
+// Top content by type (Experiences / Hosts / Destinations / Blogs) from GA4
+// page views — fills the Overview "top" lists. Uses ACTUAL public route
+// prefixes via classifyPath (verify against production routes).
+export async function topContent(range) {
+  const data = await runReport({
+    dateRanges: [rangeToDates(range)],
+    dimensions: [{ name: "pagePath" }],
+    metrics: [{ name: "screenPageViews" }],
+    limit: 200,
+  });
+  const rows = normalize(data).map((r) => ({ path: r.pagePath, type: classifyPath(r.pagePath), views: r.screenPageViews }));
+  const top = (type, k = 5) => rows.filter((r) => r.type === type).sort((a, b) => b.views - a.views).slice(0, k)
+    .map((r) => ({ name: r.path, slug: r.path, views: r.views }));
+  return {
+    experiences: top("Experiences"),
+    hosts: top("Hosts"),
+    destinations: top("Destinations"),
+    blogs: top("Blogs"),
+  };
+}
+
 // GA4 funnel events for conversion reporting (top of funnel only; payment is
 // backend-authoritative). Returns per-event counts if the events exist.
 export async function funnelEvents(range) {
