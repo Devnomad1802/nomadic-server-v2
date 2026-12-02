@@ -1,0 +1,90 @@
+// GA4 Data API (historical + realtime) via REST, normalized to the admin shapes.
+// Timezone/reporting-delay handled by GA4; we pass date ranges only.
+import { googleClient } from "./googleAuth.js";
+import { growthConfig } from "../../config/growth.js";
+
+const BASE = "https://analyticsdata.googleapis.com/v1beta";
+const prop = () => `properties/${growthConfig.ga4PropertyId}`;
+
+function rangeToDates(range) {
+  const map = { today: "today", "7d": "7daysAgo", "28d": "28daysAgo", "90d": "90daysAgo" };
+  return { startDate: map[range] || "28daysAgo", endDate: "today" };
+}
+
+async function runReport(body) {
+  const client = await googleClient();
+  const { data } = await client.post(`${BASE}/${prop()}:runReport`, body);
+  return data;
+}
+async function runRealtime(body) {
+  const client = await googleClient();
+  const { data } = await client.post(`${BASE}/${prop()}:runRealtimeReport`, body);
+  return data;
+}
+
+// Normalize a GA4 report into array<object> keyed by dimension/metric names.
+function normalize(report) {
+  const dims = (report.dimensionHeaders || []).map((h) => h.name);
+  const mets = (report.metricHeaders || []).map((h) => h.name);
+  return (report.rows || []).map((r) => {
+    const o = {};
+    (r.dimensionValues || []).forEach((v, i) => { o[dims[i]] = v.value; });
+    (r.metricValues || []).forEach((v, i) => { o[mets[i]] = Number(v.value); });
+    return o;
+  });
+}
+
+// Classify a page path into a content type using ACTUAL public route prefixes.
+// NOTE: verify these against production routes before relying on them.
+export function classifyPath(path = "") {
+  if (path === "/" ) return "Other";
+  if (path.startsWith("/experiences")) return "Experiences";
+  if (path.startsWith("/hosts")) return "Hosts";
+  if (path.startsWith("/destinations")) return "Destinations";
+  if (path.startsWith("/blog")) return "Blogs";
+  return "Other";
+}
+
+export async function trafficReport(range) {
+  const dateRanges = [rangeToDates(range)];
+  const [totals, trend, acq, geoC, geoCity, devices, landing] = await Promise.all([
+    runReport({ dateRanges, metrics: ["activeUsers", "newUsers", "sessions", "engagedSessions", "screenPageViews", "engagementRate", "averageSessionDuration"].map((name) => ({ name })) }),
+    runReport({ dateRanges, dimensions: [{ name: "date" }], metrics: [{ name: "sessions" }] }),
+    runReport({ dateRanges, dimensions: [{ name: "sessionDefaultChannelGroup" }], metrics: [{ name: "activeUsers" }, { name: "sessions" }, { name: "engagementRate" }] }),
+    runReport({ dateRanges, dimensions: [{ name: "country" }], metrics: [{ name: "activeUsers" }, { name: "sessions" }], limit: 10 }),
+    runReport({ dateRanges, dimensions: [{ name: "city" }], metrics: [{ name: "activeUsers" }], limit: 10 }),
+    runReport({ dateRanges, dimensions: [{ name: "deviceCategory" }], metrics: [{ name: "activeUsers" }] }),
+    runReport({ dateRanges, dimensions: [{ name: "landingPage" }], metrics: [{ name: "sessions" }, { name: "engagementRate" }], limit: 25 }),
+  ]);
+  const t = normalize(totals)[0] || {};
+  return {
+    kpis: t,
+    trend: normalize(trend).map((r) => ({ date: r.date, current: r.sessions })),
+    acquisition: normalize(acq).map((r) => ({ channel: r.sessionDefaultChannelGroup, users: r.activeUsers, sessions: r.sessions, eng: `${(r.engagementRate * 100).toFixed(0)}%` })),
+    geoCountry: normalize(geoC).map((r) => ({ country: r.country, users: r.activeUsers, sessions: r.sessions })),
+    geoCity: normalize(geoCity).map((r) => ({ city: r.city, users: r.activeUsers })),
+    devices: normalize(devices).map((r) => ({ l: r.deviceCategory, v: r.activeUsers })),
+    landing: normalize(landing).map((r) => ({ page: r.landingPage, type: classifyPath(r.landingPage), sessions: r.sessions, eng: `${(r.engagementRate * 100).toFixed(0)}%` })),
+  };
+}
+
+export async function realtimeReport() {
+  const data = await runRealtime({ metrics: [{ name: "activeUsers" }] });
+  const rows = normalize(data);
+  const active = rows.reduce((s, r) => s + (r.activeUsers || 0), 0);
+  return { active, window: "Last 30 minutes" };
+}
+
+// GA4 funnel events for conversion reporting (top of funnel only; payment is
+// backend-authoritative). Returns per-event counts if the events exist.
+export async function funnelEvents(range) {
+  const data = await runReport({
+    dateRanges: [rangeToDates(range)],
+    dimensions: [{ name: "eventName" }],
+    metrics: [{ name: "eventCount" }],
+    dimensionFilter: { filter: { fieldName: "eventName", inListFilter: { values: ["experience_view", "batch_select", "booking_start", "checkout_start"] } } },
+  });
+  const out = {};
+  normalize(data).forEach((r) => { out[r.eventName] = r.eventCount; });
+  return out;
+}

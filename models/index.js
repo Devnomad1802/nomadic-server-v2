@@ -17,3 +17,4 @@ export * from "./tripApplications.js";
 export * from "./paymentSettings.js";
 export * from "./UserReviews.js";
 export { default as Seo } from "./Seo.js";
+export * from "./growthCampaign.js";
