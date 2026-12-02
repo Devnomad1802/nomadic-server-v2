@@ -87,6 +87,28 @@ export async function listSitemaps() {
   return [...seen.values()];
 }
 
+// Deduplicated sitemap URL inventory: fetch each submitted sitemap's XML
+// (SSRF-safe, bounded) and extract unique <loc> URLs — so www/apex copies of
+// the same page are counted ONCE, not doubled.
+export async function sitemapInventory(sitemaps) {
+  const { assertSafePublicUrl, SSRF_LIMITS } = await import("./ssrfGuard.js");
+  const axios = (await import("axios")).default;
+  const urls = new Set();
+  for (const sm of (sitemaps || []).slice(0, 10)) {
+    const full = sm.path.startsWith("http") ? sm.path : `${growthConfig.siteOrigin}${sm.path}`;
+    try {
+      await assertSafePublicUrl(full);
+      const res = await axios.get(full, { timeout: SSRF_LIMITS.timeoutMs, maxContentLength: SSRF_LIMITS.maxBytes, responseType: "text", maxRedirects: 2 });
+      const locs = String(res.data).match(/<loc>([^<]+)<\/loc>/g) || [];
+      locs.forEach((l) => {
+        // normalize host (www vs apex) so duplicates collapse
+        try { const u = new URL(l.replace(/<\/?loc>/g, "").trim()); urls.add(u.pathname); } catch {}
+      });
+    } catch { /* skip unreachable sitemap */ }
+  }
+  return { uniquePaths: urls.size, sample: [...urls].slice(0, 50) };
+}
+
 export async function inspectUrl(inspectionUrl) {
   const client = await googleClient();
   const { data } = await client.post(`${SC}/urlInspection/index:inspect`, {

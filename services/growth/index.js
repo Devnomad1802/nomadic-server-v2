@@ -26,7 +26,12 @@ export const reports = {
   traffic: (range) => guarded("traffic", { range }, TTL.ga4Historical, () => ga4.trafficReport(range)),
   realtime: () => guarded("realtime", {}, TTL.ga4Realtime, () => ga4.realtimeReport()),
   search: (range) => guarded("search", { range }, TTL.searchConsole, () => searchConsole.searchReport(range)),
-  sitemaps: () => guarded("sitemaps", {}, TTL.sitemaps, () => searchConsole.listSitemaps()),
+  sitemaps: () => guarded("sitemaps", {}, TTL.sitemaps, async () => {
+    const list = await searchConsole.listSitemaps();
+    let inventory = null;
+    try { inventory = await searchConsole.sitemapInventory(list); } catch { /* inventory optional */ }
+    return { sitemaps: list, inventory }; // inventory.uniquePaths = de-duplicated URL count
+  }),
   inspect: (url) => guarded("inspect", { url }, TTL.urlInspection, () => searchConsole.inspectUrl(url)),
   performance: (url, strategy) => guarded("performance", { url, strategy }, TTL.pageSpeed, () => pageSpeed.runAudit(url, strategy)),
   seoAudit: (urls) => guarded("seo-audit", { n: (urls || []).length }, TTL.seoAudit, () => seoAudit.auditUrls(urls)),
@@ -34,14 +39,15 @@ export const reports = {
   // Overview aggregates the configured providers; partial failures degrade gracefully.
   async overview(range) {
     if (!isGrowthEnabled()) return pending();
-    const [t, s, c] = await Promise.allSettled([
-      ga4.trafficReport(range), searchConsole.searchReport(range), conversionsReport(range, { ga4 }),
+    const [t, s, c, top] = await Promise.allSettled([
+      ga4.trafficReport(range), searchConsole.searchReport(range), conversionsReport(range, { ga4 }), ga4.topContent(range),
     ]);
-    const partial = [t, s, c].some((r) => r.status === "rejected");
+    const partial = [t, s, c, top].some((r) => r.status === "rejected");
     return ok({
       traffic: t.status === "fulfilled" ? t.value : null,
       search: s.status === "fulfilled" ? s.value : null,
       conversions: c.status === "fulfilled" ? c.value : null,
+      top: top.status === "fulfilled" ? top.value : null, // {experiences,hosts,destinations,blogs}
     }, { partial });
   },
 
