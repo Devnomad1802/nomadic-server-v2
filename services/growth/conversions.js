@@ -25,7 +25,7 @@ function inRange(b, from, to) {
 // range: "today" | "7d" | "28d" | "90d"
 function rangeWindow(range) {
   const to = new Date();
-  const days = { today: 1, "7d": 7, "28d": 28, "90d": 90 }[range] || 28;
+  const days = { today: 1, yesterday: 1, "2d": 2, "3d": 3, "7d": 7, "14d": 14, "28d": 28, "30d": 30, "90d": 90 }[range] || 28;
   const from = new Date(to.getTime() - days * 24 * 60 * 60 * 1000);
   return { from, to };
 }

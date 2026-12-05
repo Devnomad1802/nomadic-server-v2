@@ -7,8 +7,19 @@ const BASE = "https://analyticsdata.googleapis.com/v1beta";
 const prop = () => `properties/${growthConfig.ga4PropertyId}`;
 
 function rangeToDates(range) {
-  const map = { today: "today", "7d": "7daysAgo", "28d": "28daysAgo", "90d": "90daysAgo" };
-  return { startDate: map[range] || "28daysAgo", endDate: "today" };
+  // GA4 relative-date tokens. endDate=today except single-day ranges.
+  switch (range) {
+    case "today": return { startDate: "today", endDate: "today" };
+    case "yesterday": return { startDate: "yesterday", endDate: "yesterday" };
+    case "2d": return { startDate: "1daysAgo", endDate: "today" };
+    case "3d": return { startDate: "2daysAgo", endDate: "today" };
+    case "7d": return { startDate: "7daysAgo", endDate: "today" };
+    case "14d": return { startDate: "14daysAgo", endDate: "today" };
+    case "28d": return { startDate: "28daysAgo", endDate: "today" };
+    case "30d": return { startDate: "30daysAgo", endDate: "today" };
+    case "90d": return { startDate: "90daysAgo", endDate: "today" };
+    default: return { startDate: "28daysAgo", endDate: "today" };
+  }
 }
 
 async function runReport(body) {
@@ -36,14 +47,20 @@ function normalize(report) {
 
 // Classify a page path into a content type using ACTUAL public route prefixes.
 // NOTE: verify these against production routes before relying on them.
+// Public site serves experiences under /trips/ (and legacy /experiences/).
 export function classifyPath(path = "") {
-  if (path === "/" ) return "Other";
-  if (path.startsWith("/experiences")) return "Experiences";
-  if (path.startsWith("/hosts")) return "Hosts";
-  if (path.startsWith("/destinations")) return "Destinations";
-  if (path.startsWith("/blog")) return "Blogs";
+  const p = (path || "").split("?")[0];
+  if (p === "/") return "Other";
+  if (p.startsWith("/trips") || p.startsWith("/experiences")) return "Experiences";
+  if (p.startsWith("/hosts") || p.startsWith("/host/")) return "Hosts";
+  if (p.startsWith("/destinations")) return "Destinations";
+  if (p.startsWith("/blog")) return "Blogs";
   return "Other";
 }
+
+// Listing/index pages that must NOT appear in individual item rankings.
+const LISTING_PATHS = new Set(["/", "/trips", "/experiences", "/hosts", "/destinations", "/blog", "/blogs"]);
+const isListing = (p) => LISTING_PATHS.has((p || "").split("?")[0].replace(/\/$/, "") || "/");
 
 export async function trafficReport(range) {
   const dateRanges = [rangeToDates(range)];
@@ -85,7 +102,10 @@ export async function topContent(range) {
     metrics: [{ name: "screenPageViews" }],
     limit: 200,
   });
-  const rows = normalize(data).map((r) => ({ path: r.pagePath, type: classifyPath(r.pagePath), views: r.screenPageViews }));
+  // Exclude listing/index pages — rankings are of individual items only.
+  const rows = normalize(data)
+    .filter((r) => !isListing(r.pagePath))
+    .map((r) => ({ path: r.pagePath, type: classifyPath(r.pagePath), views: r.screenPageViews }));
   const top = (type, k = 5) => rows.filter((r) => r.type === type).sort((a, b) => b.views - a.views).slice(0, k)
     .map((r) => ({ name: r.path, slug: r.path, views: r.views }));
   return {

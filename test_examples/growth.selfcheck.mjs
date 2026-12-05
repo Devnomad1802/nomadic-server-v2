@@ -66,12 +66,14 @@ t("envelope shapes", () => {
 });
 
 // --- path classification uses real route prefixes ---
-t("classifyPath", () => {
+t("classifyPath (incl. /trips/ → Experiences)", () => {
   assert.equal(classifyPath("/"), "Other");
-  assert.equal(classifyPath("/experiences/x"), "Experiences");
+  assert.equal(classifyPath("/trips/banaras"), "Experiences");   // actual public route
+  assert.equal(classifyPath("/experiences/x"), "Experiences");    // legacy
   assert.equal(classifyPath("/hosts/y"), "Hosts");
   assert.equal(classifyPath("/destinations/z"), "Destinations");
   assert.equal(classifyPath("/blog/a"), "Blogs");
+  assert.equal(classifyPath("/trips/x?utm_source=ig"), "Experiences"); // query stripped
 });
 
 // --- disabled integration → honest pending, no Google call, no demo data ---

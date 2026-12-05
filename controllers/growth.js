@@ -7,7 +7,7 @@ import { GrowthCampaign } from "../models/index.js";
 import { buildUtmUrl, validateCampaignInput } from "../utils/growthUtm.js";
 import { growthConfig } from "../config/growth.js";
 
-const RANGES = new Set(["today", "7d", "28d", "90d"]);
+const RANGES = new Set(["today", "yesterday", "2d", "3d", "7d", "14d", "28d", "30d", "90d"]);
 const range = (req) => (RANGES.has(req.query.range) ? req.query.range : "28d");
 
 // ---- Reporting (read) -------------------------------------------------------
