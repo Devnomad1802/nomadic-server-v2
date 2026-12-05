@@ -13,7 +13,7 @@ const WM = "https://www.googleapis.com/webmasters/v3";
 function rangeDates(range, { lagDays = 3 } = {}) {
   const end = new Date(); end.setDate(end.getDate() - lagDays);
   const start = new Date(end);
-  const days = { today: 1, "7d": 7, "28d": 28, "90d": 90 }[range] || 28;
+  const days = { today: 1, yesterday: 1, "2d": 2, "3d": 3, "7d": 7, "14d": 14, "28d": 28, "30d": 30, "90d": 90 }[range] || 28;
   start.setDate(end.getDate() - days + 1);
   const f = (d) => d.toISOString().slice(0, 10);
   return { startDate: f(start), endDate: f(end), days };
