@@ -1,0 +1,59 @@
+// Careers self-check — offline, deterministic. No DB, no S3, no email.
+import assert from "node:assert";
+import { slugify, makeReference, validateApplication } from "../utils/careersUtil.js";
+import { sniffResumeType } from "../middlewares/privateS3.js";
+import { job, SLUG } from "../scripts/seedCareersJob.mjs";
+
+let pass = 0;
+const t = (n, fn) => { try { fn(); console.log("  ok -", n); pass++; } catch (e) { console.error("  FAIL -", n, "\n   ", e.message); process.exit(1); } };
+
+console.log("careers.selfcheck");
+
+t("slugify", () => {
+  assert.equal(slugify("Travel Experience Curator"), "travel-experience-curator");
+  assert.equal(slugify("  Sr. Dev / Lead!! "), "sr-dev-lead");
+});
+
+t("makeReference format NTC-YEAR-#####", () => {
+  const r = makeReference(new Date("2026-01-01"));
+  assert.match(r, /^NTC-2026-\d{5}$/);
+});
+
+t("validateApplication: name/email/consent + at least one of CV/LinkedIn/portfolio", () => {
+  assert.equal(validateApplication({}).valid, false);
+  assert.ok(validateApplication({ fullName: "A", email: "bad", consent: true }).errors.email);
+  // no CV, no profile → profile error
+  assert.ok(validateApplication({ fullName: "A", email: "a@b.com", consent: true }).errors.profile);
+  // LinkedIn only → valid (CV optional)
+  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true, linkedin: "https://linkedin.com/in/x" }).valid, true);
+  // portfolio only → valid
+  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true, portfolio: "https://x.com" }).valid, true);
+  // CV only (hasResume flag) → valid
+  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true }, null, { hasResume: true }).valid, true);
+  assert.ok(validateApplication({ fullName: "A", email: "a@b.com", consent: false }, null, { hasResume: true }).errors.consent);
+});
+
+t("validateApplication enforces required screening questions", () => {
+  const jobWithQ = { screeningQuestions: [{ question: "Why?", required: true }] };
+  const base = { fullName: "A", email: "a@b.com", consent: true, portfolio: "https://x.com" }; // profile satisfied
+  assert.equal(validateApplication(base, jobWithQ).valid, false); // missing required screening answer
+  assert.equal(validateApplication({ ...base, screeningAnswers: [{ question: "Why?", answer: "x" }] }, jobWithQ).valid, true);
+});
+
+t("sniffResumeType: PDF + DOCX accepted, others rejected", () => {
+  assert.equal(sniffResumeType(Buffer.from("%PDF-1.7\n")).mime, "application/pdf");
+  assert.equal(sniffResumeType(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00])).ext, ".docx");
+  assert.equal(sniffResumeType(Buffer.from("plain text resume")), null); // no exe/txt masquerade
+  assert.equal(sniffResumeType(Buffer.from([0x4d, 0x5a])), null);          // MZ (exe) rejected
+});
+
+t("seed job is genuine + DRAFT + no fabricated salary number", () => {
+  assert.equal(SLUG, "travel-experience-curator");
+  assert.equal(job.status, "draft");                              // never auto-published
+  assert.equal(job.salary, "Discussed during the selection process"); // verbatim, not a number
+  assert.equal(job.applicationEmail, "hello@nomadictownies.com");
+  assert.ok(job.responsibilities.length === 8 && job.requirements.length === 7);
+  assert.equal(job.applicationDeadline, null);                    // none supplied → not invented
+});
+
+console.log(`careers.selfcheck: ${pass} checks passed`);

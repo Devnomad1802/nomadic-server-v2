@@ -34,6 +34,7 @@ import SeoRoutes from "./routes/Seo.js";
 import analyticsRoutes from "./routes/analytics.js";
 import formDraftRoutes from "./routes/formDrafts.js";
 import growthRoutes from "./routes/growth.js";
+import { careersPublicRoutes, careersAdminRoutes } from "./routes/careers.js";
 
 const app = express();
 // Behind nginx (single proxy hop): trust the first X-Forwarded-For entry so
@@ -116,6 +117,8 @@ app.use("/api", SeoRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/form-drafts", formDraftRoutes);
 app.use("/api/admin/growth", growthRoutes);
+app.use("/api/careers", careersPublicRoutes);
+app.use("/api/admin/careers", careersAdminRoutes);
 
 
 app.get("/", (req, res) => {
