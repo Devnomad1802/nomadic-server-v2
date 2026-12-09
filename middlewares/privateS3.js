@@ -48,6 +48,37 @@ export async function uploadPrivateToS3(buffer, mime, folder = AADHAAR_FOLDER) {
   return key;
 }
 
+// ── Resume uploads (Careers) ────────────────────────────────────────────────
+const RESUME_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+export const resumeMulter = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: RESUME_MAX_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ok = ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
+    cb(null, ok.includes(file.mimetype));
+  },
+});
+
+// Server-side signature sniff — trust bytes, not the client mimetype.
+// PDF: "%PDF". DOCX: ZIP container "PK\x03\x04".
+export function sniffResumeType(buffer) {
+  if (!buffer || buffer.length < 4) return null;
+  if (buffer.slice(0, 4).toString("latin1") === "%PDF") return { mime: "application/pdf", ext: ".pdf" };
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04)
+    return { mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ext: ".docx" };
+  return null;
+}
+
+// Upload a validated resume buffer with PRIVATE ACL. Filename is randomized —
+// the original name is never used as the key. Returns the stored object key.
+export async function uploadResumeToS3(buffer, mime, ext, folder = "careers/resumes") {
+  const key = `${folder}/${randomName(ext)}`;
+  await s3Client.send(
+    new PutObjectCommand({ Bucket: aws_config.bucketName, Key: key, Body: buffer, ContentType: mime, ACL: "private" })
+  );
+  return key;
+}
+
 // Fetch a private object for streaming back to an authorized caller.
 // Returns { body, contentType, contentLength } where body is a Node stream.
 export async function getPrivateObjectStream(key) {
