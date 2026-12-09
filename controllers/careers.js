@@ -20,7 +20,7 @@ export const listPublicJobs = async (_req, res) => {
 
 // GET /api/careers/jobs/:slug — published only (draft/closed never public).
 export const getPublicJob = async (req, res) => {
-  const job = await JobPosting.findOne({ slug: req.params.slug, status: "published" }).select(PUBLIC_FIELDS).lean();
+  const job = await JobPosting.findOne({ slug: req.params.slug, status: { $in: ["published", "closed"] } }).select(PUBLIC_FIELDS).lean();
   if (!job) return res.status(404).json({ success: false, message: "Job not found" });
   res.json({ success: true, data: job });
 };
