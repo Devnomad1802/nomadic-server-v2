@@ -37,15 +37,21 @@ export const applyToJob = async (req, res) => {
   try { screeningAnswers = typeof req.body.screeningAnswers === "string" ? JSON.parse(req.body.screeningAnswers) : (req.body.screeningAnswers || []); } catch { screeningAnswers = []; }
   const body = { ...req.body, screeningAnswers };
 
-  const { valid, errors } = validateApplication(body, job);
-  if (!valid) return res.status(400).json({ success: false, errors });
-
-  // Resume: required, private, signature-sniffed (trust bytes not mimetype).
-  let resumeKey = "", resumeMime = "", resumeName = "";
+  // Resume is OPTIONAL when a LinkedIn/portfolio is supplied. If a file IS present,
+  // it must be a valid PDF/DOCX by signature (trust bytes, not mimetype).
+  let sniff = null;
   if (req.file) {
-    const sniff = sniffResumeType(req.file.buffer);
+    sniff = sniffResumeType(req.file.buffer);
     if (!sniff) return res.status(400).json({ success: false, errors: { resume: "Resume must be a valid PDF or DOCX" } });
     if (req.file.size > 5 * 1024 * 1024) return res.status(400).json({ success: false, errors: { resume: "Resume exceeds 5 MB" } });
+  }
+
+  const { valid, errors } = validateApplication(body, job, { hasResume: !!sniff });
+  if (!valid) return res.status(400).json({ success: false, errors });
+
+  // Store resume only after validation passes (no orphaned uploads for bad input).
+  let resumeKey = "", resumeMime = "", resumeName = "";
+  if (sniff) {
     resumeKey = await uploadResumeToS3(req.file.buffer, sniff.mime, sniff.ext);
     resumeMime = sniff.mime; resumeName = String(req.file.originalname || "resume").replace(/[^\w.\- ]+/g, "_").slice(0, 120);
   }
@@ -57,7 +63,8 @@ export const applyToJob = async (req, res) => {
   const app = await JobApplication.create({
     reference, job: job._id, jobTitle: job.title,
     fullName: body.fullName, email: body.email, phone: body.phone, location: body.location,
-    experience: body.experience, linkedin: body.linkedin, portfolio: body.portfolio, coverLetter: body.coverLetter,
+    experience: body.experience, linkedin: body.linkedin, portfolio: body.portfolio,
+    coverLetter: body.coverLetter || body.intro || "",
     resumeKey, resumeName, resumeMime, screeningAnswers,
     consent: body.consent === true || body.consent === "true",
     status: "new",
@@ -72,7 +79,14 @@ export const applyToJob = async (req, res) => {
   ]);
   app.emailNotify = notify; app.emailAck = ack; await app.save();
 
-  res.status(201).json({ success: true, reference: app.reference, message: "Application received" });
+  res.status(201).json({
+    success: true,
+    reference: app.reference,
+    jobTitle: app.jobTitle,
+    submittedAt: app.createdAt,
+    acknowledgmentEmail: app.emailAck, // "sent" | "failed" | "pending" — never claim sent falsely
+    message: "Application received",
+  });
 };
 
 // ── ADMIN ────────────────────────────────────────────────────────────────────

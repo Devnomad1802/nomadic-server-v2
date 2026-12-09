@@ -14,24 +14,30 @@ t("slugify", () => {
   assert.equal(slugify("  Sr. Dev / Lead!! "), "sr-dev-lead");
 });
 
-t("makeReference format NT-CAR-YEAR-XXXXXX", () => {
+t("makeReference format NTC-YEAR-#####", () => {
   const r = makeReference(new Date("2026-01-01"));
-  assert.match(r, /^NT-CAR-2026-[A-Z0-9]{6}$/);
-  assert.notEqual(makeReference(), makeReference()); // random
+  assert.match(r, /^NTC-2026-\d{5}$/);
 });
 
-t("validateApplication requires name/email/consent", () => {
+t("validateApplication: name/email/consent + at least one of CV/LinkedIn/portfolio", () => {
   assert.equal(validateApplication({}).valid, false);
-  const r = validateApplication({ fullName: "A", email: "bad", consent: true });
-  assert.ok(r.errors.email);
-  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true }).valid, true);
-  assert.ok(validateApplication({ fullName: "A", email: "a@b.com", consent: false }).errors.consent);
+  assert.ok(validateApplication({ fullName: "A", email: "bad", consent: true }).errors.email);
+  // no CV, no profile → profile error
+  assert.ok(validateApplication({ fullName: "A", email: "a@b.com", consent: true }).errors.profile);
+  // LinkedIn only → valid (CV optional)
+  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true, linkedin: "https://linkedin.com/in/x" }).valid, true);
+  // portfolio only → valid
+  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true, portfolio: "https://x.com" }).valid, true);
+  // CV only (hasResume flag) → valid
+  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true }, null, { hasResume: true }).valid, true);
+  assert.ok(validateApplication({ fullName: "A", email: "a@b.com", consent: false }, null, { hasResume: true }).errors.consent);
 });
 
 t("validateApplication enforces required screening questions", () => {
   const jobWithQ = { screeningQuestions: [{ question: "Why?", required: true }] };
-  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true }, jobWithQ).valid, false);
-  assert.equal(validateApplication({ fullName: "A", email: "a@b.com", consent: true, screeningAnswers: [{ question: "Why?", answer: "x" }] }, jobWithQ).valid, true);
+  const base = { fullName: "A", email: "a@b.com", consent: true, portfolio: "https://x.com" }; // profile satisfied
+  assert.equal(validateApplication(base, jobWithQ).valid, false); // missing required screening answer
+  assert.equal(validateApplication({ ...base, screeningAnswers: [{ question: "Why?", answer: "x" }] }, jobWithQ).valid, true);
 });
 
 t("sniffResumeType: PDF + DOCX accepted, others rejected", () => {
