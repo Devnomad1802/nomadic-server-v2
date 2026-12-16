@@ -54,6 +54,22 @@ t("seed job is genuine + DRAFT + no fabricated salary number", () => {
   assert.equal(job.applicationEmail, "hello@nomadictownies.com");
   assert.ok(job.responsibilities.length === 8 && job.requirements.length === 7);
   assert.equal(job.applicationDeadline, null);                    // none supplied → not invented
+  assert.equal(job.requireExperience, true);                      // curator requires experience
+});
+
+t("validateApplication: experience required only when job.requireExperience", () => {
+  const base = { fullName: "A", email: "a@b.com", consent: true, portfolio: "https://x.com" }; // profile satisfied
+  const reqJob = { requireExperience: true };
+  // missing experience on a role that requires it → error
+  assert.ok(validateApplication(base, reqJob).errors.experience);
+  // Fresher is a valid, accepted choice (inexperienced candidate passes)
+  assert.equal(validateApplication({ ...base, experience: "Fresher — No prior experience" }, reqJob).valid, true);
+  // unknown/garbage experience rejected
+  assert.ok(validateApplication({ ...base, experience: "lol" }, reqJob).errors.experience);
+  // role that does NOT require it: empty experience is fine
+  assert.equal(validateApplication(base, { requireExperience: false }).valid, true);
+  // but a provided-yet-invalid value is still rejected even when optional
+  assert.ok(validateApplication({ ...base, experience: "garbage" }, { requireExperience: false }).errors.experience);
 });
 
 console.log(`careers.selfcheck: ${pass} checks passed`);

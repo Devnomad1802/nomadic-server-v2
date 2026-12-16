@@ -13,6 +13,16 @@ export function makeReference(date = new Date()) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Allowed Relevant Experience values (must match the client dropdown exactly).
+// A fresher is a first-class, valid choice — never treated as "missing".
+export const EXPERIENCE_OPTIONS = [
+  "Fresher — No prior experience",
+  "Less than 1 year",
+  "1–3 years",
+  "3–5 years",
+  "5+ years",
+];
+
 // Validate a public application payload. Returns { valid, errors }.
 // `opts.hasResume` = a valid resume file was attached (checked in the controller).
 // Rule: the candidate must supply at least ONE of resume / LinkedIn / portfolio.
@@ -25,6 +35,15 @@ export function validateApplication(body = {}, job = null, opts = {}) {
   if (body.portfolio && !/^https?:\/\//i.test(body.portfolio)) e.portfolio = "Portfolio must be a valid URL";
   const hasProfile = opts.hasResume || (body.linkedin && String(body.linkedin).trim()) || (body.portfolio && String(body.portfolio).trim());
   if (!hasProfile) e.profile = "Provide a CV, a LinkedIn profile, or a portfolio/website";
+  // Relevant Experience: required (and must be a known option) when the job
+  // demands it. Fresher is a valid value — an inexperienced candidate passes.
+  if (job && job.requireExperience) {
+    const exp = String(body.experience || "").trim();
+    if (!exp) e.experience = "Please select your relevant experience";
+    else if (!EXPERIENCE_OPTIONS.includes(exp)) e.experience = "Select a valid experience option";
+  } else if (body.experience && !EXPERIENCE_OPTIONS.includes(String(body.experience).trim())) {
+    e.experience = "Select a valid experience option";
+  }
   if (body.intro && String(body.intro).length > 2000) e.intro = "Introduction must be 2000 characters or fewer";
   // required screening questions
   if (job && Array.isArray(job.screeningQuestions)) {

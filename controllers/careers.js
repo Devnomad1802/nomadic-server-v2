@@ -72,9 +72,12 @@ export const applyToJob = async (req, res) => {
   });
 
   // Emails — failure never deletes the stored application; status recorded.
+  // The validated resume bytes are still in memory here (multer memoryStorage),
+  // so the actual file is attached to the admin notification without a re-fetch.
   const recipient = job.applicationEmail || process.env.RECRUITMENT_EMAIL;
+  const resumeBuffer = sniff ? req.file.buffer : null;
   const [notify, ack] = await Promise.all([
-    notifyAdminOfApplication(app, recipient).catch(() => "failed"),
+    notifyAdminOfApplication(app, recipient, resumeBuffer).catch(() => "failed"),
     acknowledgeCandidate(app).catch(() => "failed"),
   ]);
   app.emailNotify = notify; app.emailAck = ack; await app.save();
@@ -194,13 +197,25 @@ export const adminDownloadResume = async (req, res) => {
   }
 };
 
-// Retry failed notification/ack for an application.
+// Retry failed notification/ack for an application. The resume buffer is no
+// longer in memory, so re-fetch the PRIVATE object from S3 to re-attach it.
+// A fetch failure must not block the retry — the email is still sent, honestly
+// labelled "attachment unavailable", so the application is never lost.
 export const adminRetryEmail = async (req, res) => {
   const app = await JobApplication.findById(req.params.id);
   if (!app) return res.status(404).json({ success: false, message: "Not found" });
   const job = await JobPosting.findById(app.job).select("applicationEmail").lean();
+  let resumeBuffer = null;
+  if (app.resumeKey) {
+    try {
+      const { body } = await getPrivateObjectStream(app.resumeKey);
+      const chunks = [];
+      for await (const c of body) chunks.push(c);
+      resumeBuffer = Buffer.concat(chunks);
+    } catch (e) { console.error("retryEmail: resume fetch failed:", e?.message); }
+  }
   const [notify, ack] = await Promise.all([
-    notifyAdminOfApplication(app, job?.applicationEmail).catch(() => "failed"),
+    notifyAdminOfApplication(app, job?.applicationEmail, resumeBuffer).catch(() => "failed"),
     acknowledgeCandidate(app).catch(() => "failed"),
   ]);
   app.emailNotify = notify; app.emailAck = ack; await app.save();
