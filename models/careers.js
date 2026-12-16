@@ -16,6 +16,9 @@ const jobPostingSchema = new mongoose.Schema(
     workMode: { type: String, enum: ["Remote", "On-site", "Hybrid", ""], default: "" },
     employmentType: { type: String, default: "", trim: true }, // Full-time / Freelance / Contract…
     experience: { type: String, default: "", trim: true },
+    // When true, the public apply form requires a Relevant Experience selection
+    // (server-enforced). Default false keeps every existing role unchanged.
+    requireExperience: { type: Boolean, default: false },
     openings: { type: Number, default: 1, min: 1 },
     workSchedule: { type: String, default: "", trim: true },
     salary: { type: String, default: "" }, // optional, free text; never fabricated

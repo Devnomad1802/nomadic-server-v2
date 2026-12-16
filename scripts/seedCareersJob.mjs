@@ -56,6 +56,7 @@ const job = {
     "Work independently while collaborating with an emerging travel-experience platform.",
     "Explore opportunities for ongoing project-based collaboration.",
   ],
+  requireExperience: true, // Relevant Experience is mandatory for this role.
   applicationMethod: "both",
   applicationEmail: "hello@nomadictownies.com",
   applicationDeadline: null,
@@ -73,7 +74,14 @@ async function run() {
   if (existing) {
     // keep whatever status the admin has set; only refresh content if still draft
     if (existing.status === "draft") { await JobPosting.updateOne({ slug: SLUG }, { $set: job }); console.log("Updated existing DRAFT job:", SLUG); }
-    else console.log(`Job ${SLUG} exists with status "${existing.status}" — left unchanged.`);
+    else {
+      // Published/closed: do not rewrite admin-managed content, but ensure the
+      // single additive validation flag is set (safe, non-destructive).
+      if (existing.requireExperience !== true) {
+        await JobPosting.updateOne({ slug: SLUG }, { $set: { requireExperience: true } });
+        console.log(`Job ${SLUG} is "${existing.status}" — set requireExperience=true (content left unchanged).`);
+      } else console.log(`Job ${SLUG} exists with status "${existing.status}" — left unchanged.`);
+    }
   } else {
     await JobPosting.create(job);
     console.log("Created DRAFT job:", SLUG);
