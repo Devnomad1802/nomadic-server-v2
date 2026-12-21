@@ -1,10 +1,24 @@
 // Offline self-check for form-drafts pure logic (no DB / no network).
 //   node test_examples/formDrafts.selfcheck.mjs
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { validateCore, cleanLabel, sniffMedia, ALLOWED_TYPES } from "../controllers/formDrafts.js";
 
 let n = 0;
 const ok = (m) => { n++; console.log(`  ✓ ${m}`); };
+
+// Slice the controller source into per-handler bodies so we can assert which
+// handlers touch the optimistic-concurrency counter `revision`.
+const controllerSrc = readFileSync(
+  fileURLToPath(new URL("../controllers/formDrafts.js", import.meta.url)), "utf8");
+const bodyOf = (name) => {
+  const start = controllerSrc.indexOf(`export const ${name} =`);
+  assert.ok(start !== -1, `handler ${name} not found in controller`);
+  const next = controllerSrc.indexOf("\nexport const ", start + 1);
+  return controllerSrc.slice(start, next === -1 ? undefined : next);
+};
+const bumpsRevision = (src) => /revision\s*(\+=|:\s*1|\$inc)/.test(src) || /\$inc:\s*\{\s*revision/.test(src);
 
 // 1) validateCore — formType allowlist
 assert.strictEqual(validateCore("host", {}), null);
@@ -52,5 +66,16 @@ const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypmp42")
 assert.strictEqual(sniffMedia(mp4, "video/mp4"), "video/mp4");
 assert.strictEqual(sniffMedia(mp4, "image/png"), "video/mp4"); // falls back to mp4, never image
 ok("sniffMedia handles video container (ftyp)");
+
+// 7) Concurrency guard — ONLY form-data saves advance `revision`. Media
+//    upload/delete are append-only parts of the same Save action; if they bump
+//    `revision` too, one logical save advances the counter several times and a
+//    stale re-read wedges every later save into a false DRAFT_CONFLICT (the
+//    "draft changed elsewhere" bug). Lock the contract so it can't regress.
+assert.ok(bumpsRevision(bodyOf("saveDraft")), "saveDraft must still bump revision on a form save");
+ok("saveDraft advances the revision counter (optimistic concurrency intact)");
+assert.ok(!bumpsRevision(bodyOf("uploadDraftMedia")), "uploadDraftMedia must NOT bump revision");
+assert.ok(!bumpsRevision(bodyOf("deleteDraftMedia")), "deleteDraftMedia must NOT bump revision");
+ok("media upload/delete do NOT touch the revision counter (no self-inflicted conflict)");
 
 console.log(`\nformDrafts.selfcheck: ${n}/${n} PASS`);
