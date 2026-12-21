@@ -13,6 +13,29 @@ import {
 
 const CLIENT_URL = process.env.CLIENT_URL || "https://nomadictownies.com";
 
+// Whitelist + sanitize the traveller-introduction answers. Every field is
+// optional; unknown keys are dropped. No PII beyond what the traveller types.
+const str = (v, n = 1000) => String(v ?? "").slice(0, n);
+const oneOf = (v, allowed) => (allowed.includes(String(v || "")) ? String(v) : "");
+function sanitizeAnswers(a = {}) {
+  const src = a && typeof a === "object" ? a : {};
+  return {
+    motivation: str(src.motivation),
+    experience: str(src.experience),
+    availability: str(src.availability),
+    currentCity: str(src.currentCity, 120),
+    groupType: oneOf(src.groupType, ["solo", "friend", "group"]),
+    travellerCount: Math.min(50, Math.max(1, Number(src.travellerCount) || 1)),
+    groupExperience: oneOf(src.groupExperience, ["first_time", "few_times", "love"]),
+    excites: Array.isArray(src.excites)
+      ? [...new Set(src.excites.map((x) => str(x, 60)).filter(Boolean))].slice(0, 12)
+      : [],
+    travelStyle: str(src.travelStyle, 120),
+    bookingReadiness: oneOf(src.bookingReadiness, ["ready", "few_days", "exploring"]),
+    extraNotes: str(src.extraNotes),
+  };
+}
+
 /* ------------------------------------------------------------------ *
  *  Helpers
  * ------------------------------------------------------------------ */
@@ -126,11 +149,7 @@ export const applyToTrip = async (req, res) => {
       batchIndex: bIdx,
       partySize: pSize,
       bookingOption: typeof bookingOption === "string" ? bookingOption.slice(0, 120) : "",
-      answers: {
-        motivation: String(answers?.motivation || "").slice(0, 1000),
-        experience: String(answers?.experience || "").slice(0, 1000),
-        availability: String(answers?.availability || "").slice(0, 1000),
-      },
+      answers: sanitizeAnswers(answers),
       status: "pending",
       audit: [{ action: "created", actorType: "customer", actorId: String(user._id), at: now }],
     });

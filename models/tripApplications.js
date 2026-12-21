@@ -47,11 +47,26 @@ const tripApplicationSchema = new mongoose.Schema(
     // intends to book. Stored for host context + scope check; NOT a price.
     bookingOption: { type: String, default: "" },
 
-    // ── Application answers (fixed minimal set in Phase 1; admin-configurable later) ──
+    // ── Application answers ──
+    // Legacy minimal set (kept for backward compatibility with existing docs)
+    // plus the four-step "traveller introduction" fields. All optional; old
+    // requests simply have the new keys empty.
     answers: {
       motivation: { type: String, default: "" },
       experience: { type: String, default: "" },
       availability: { type: String, default: "" },
+      // Step 1 — Let's meet
+      currentCity: { type: String, default: "" },
+      // Step 2 — Your journey
+      groupType: { type: String, default: "" },        // solo | friend | group
+      travellerCount: { type: Number, default: 1, min: 1 },
+      // Step 3 — Travel personality
+      groupExperience: { type: String, default: "" },  // first_time | few_times | love
+      excites: { type: [String], default: [] },        // multi-select chips
+      travelStyle: { type: String, default: "" },
+      // Step 4 — Final details
+      bookingReadiness: { type: String, default: "" },  // ready | few_days | exploring
+      extraNotes: { type: String, default: "" },
     },
 
     // ── State ──
