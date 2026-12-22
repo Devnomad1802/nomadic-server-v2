@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { catchAsync, isAdmin } from "../middlewares/index.js";
+import { catchAsync, isAdmin, optionalAdmin } from "../middlewares/index.js";
 import {
   blogtest,
   addBlog,
@@ -29,7 +29,7 @@ BlogRouts.delete(
 );
 BlogRouts.get(
   "/getAllBlogs",
-  // passport.authenticate("jwt", { session: false }),
+  optionalAdmin,
   catchAsync(getAllBlogs)
 );
 BlogRouts.post(

@@ -72,44 +72,73 @@ export const addReview = async (req, res) => {
   });
 };
 export const updateReview = async (req, res) => {
-  const {
-    _id, Title, Name, Review, rating, status, userId, Job,
-    source, location, tripName,
-  } = req.body;
+  // Accept an optional new Profile_Image upload, same as addReview. For a
+  // JSON (non-multipart) request this passes through with no uploaded file.
+  const fields = [{ name: "Profile_Image", maxCount: 1 }];
+  uploadFilesToS3(fields)(req, res, async (err) => {
+    if (err) {
+      await cleanupUploadedFiles(req);
+      return res.status(500).json({ error: "Failed to upload files" });
+    }
 
-  try {
-    if (!_id) {
+    const {
+      _id, Title, Name, Review, rating, status, userId, Job,
+      source, location, tripName,
+    } = req.body;
+
+    try {
+      if (!_id) {
+        await cleanupUploadedFiles(req);
+        return res
+          .status(400)
+          .json({ error: "Review _id is required for updating" });
+      }
+
+      const existingReview = await Reviews.findOne({ _id });
+      if (!existingReview) {
+        await cleanupUploadedFiles(req);
+        return res.status(404).json({ error: "Review not found" });
+      }
+
+      // Only overwrite fields that were sent, so a partial payload never wipes
+      // values (e.g. status/userId) that the caller did not include.
+      if (Title !== undefined) existingReview.Title = Title;
+      if (Name !== undefined) existingReview.Name = Name;
+      if (Review !== undefined) existingReview.Review = Review;
+      if (rating !== undefined) existingReview.rating = rating;
+      if (status !== undefined) existingReview.status = status;
+      if (userId !== undefined) existingReview.userId = userId;
+      if (Job !== undefined) existingReview.Job = Job;
+      if (source !== undefined) existingReview.source = source;
+      if (location !== undefined) existingReview.location = location;
+      if (tripName !== undefined) existingReview.tripName = tripName;
+
+      // Replace the profile image only when a new one was uploaded.
+      let oldImageToDelete = null;
+      if (req?.uploadedFiles?.Profile_Image && req.uploadedFiles.Profile_Image[0]) {
+        oldImageToDelete = existingReview.Profile_Image || null;
+        existingReview.Profile_Image = req.uploadedFiles.Profile_Image[0].url;
+      }
+
+      await existingReview.save();
+
+      if (oldImageToDelete) {
+        try {
+          await deleteMultipleFromS3([oldImageToDelete]);
+        } catch (delErr) {
+          console.error("Error deleting old review image:", delErr?.message || delErr);
+        }
+      }
+
       return res
-        .status(400)
-        .json({ error: "Review _id is required for updating" });
+        .status(200)
+        .json({ message: "Review updated successfully", data: existingReview });
+    } catch (error) {
+      await cleanupUploadedFiles(req);
+      console.error("Error updating review:", error);
+      return res.status(500).json({ error: "Internal server error" });
     }
-
-    const existingReview = await Reviews.findOne({ _id: req.body._id });
-    if (!existingReview) {
-      return res.status(404).json({ error: "Review not found" });
-    }
-
-    existingReview.Title = Title;
-    existingReview.Name = Name;
-    existingReview.Review = Review;
-    existingReview.rating = rating;
-    existingReview.status = status;
-    existingReview.userId = userId;
-    existingReview.Job = Job;
-    if (source !== undefined) existingReview.source = source;
-    if (location !== undefined) existingReview.location = location;
-    if (tripName !== undefined) existingReview.tripName = tripName;
-
-    // Save the updated review
-    await existingReview.save();
-
-    return res
-      .status(200)
-      .json({ message: "Review updated successfully", data: existingReview });
-  } catch (error) {
-    console.error("Error updating review:", error);
-    return res.status(500).json({ error: "Internal server error" });
-  }
+  });
 };
 export const getAllReviews = async (req, res) => {
   try {
