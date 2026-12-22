@@ -10,6 +10,30 @@ const parseBalanceDueDays = (v) => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 
+// ── Create idempotency ───────────────────────────────────────────────
+// Defence-in-depth against duplicate trips from a double-submit / network
+// retry: the client sends a stable `clientRequestId` per form session; a
+// second create with the same id within the TTL returns the first trip
+// instead of inserting again. In-memory is sufficient for the single-process
+// deployment; it degrades safely (at worst, the pre-existing behaviour).
+const RECENT_CREATE_TTL_MS = 10 * 60 * 1000;
+const recentTripCreates = new Map(); // clientRequestId -> { tripId, ts }
+const rememberTripCreate = (key, tripId) => {
+  if (!key) return;
+  const now = Date.now();
+  for (const [k, v] of recentTripCreates) {
+    if (now - v.ts > RECENT_CREATE_TTL_MS) recentTripCreates.delete(k);
+  }
+  recentTripCreates.set(key, { tripId: String(tripId), ts: now });
+};
+const lookupTripCreate = (key) => {
+  if (!key) return null;
+  const hit = recentTripCreates.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > RECENT_CREATE_TTL_MS) { recentTripCreates.delete(key); return null; }
+  return hit.tripId;
+};
+
 // Helper to clean up any files uploaded during the current request
 const cleanupUploadedFiles = async (req) => {
   if (!req.uploadedFiles) return;
@@ -212,6 +236,18 @@ export const AddTrip = async (req, res) => {
       const isAdminActor = String(req.user?.role || "").toLowerCase() === "admin";
       const bookingMode = isAdminActor && req.body.bookingMode === "approval" ? "approval" : "instant";
 
+      // Idempotency: if this exact submission already created a trip, return it
+      // instead of inserting a duplicate (clean up the re-uploaded files first).
+      const clientRequestId = req.body.clientRequestId;
+      const dupTripId = lookupTripCreate(clientRequestId);
+      if (dupTripId) {
+        const existing = await Trips.findById(dupTripId).populate("host");
+        if (existing) {
+          await cleanupUploadedFiles(req);
+          return res.status(200).json({ message: "Trip added successfully", data: existing, idempotent: true });
+        }
+      }
+
       const addTrip = new Trips({
         title,
         bookingMode,
@@ -273,6 +309,7 @@ export const AddTrip = async (req, res) => {
       });
 
       await addTrip.save();
+      rememberTripCreate(clientRequestId, addTrip._id);
 
       // Populate all host details before returning
       await addTrip.populate('host');
