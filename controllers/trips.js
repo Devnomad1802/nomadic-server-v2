@@ -434,39 +434,35 @@ export const updateTrip = async (req, res) => {
       if (commissionRate) updateData.commissionRate = commissionRate;
       if (host) updateData.host = host;
 
-      // Handle gallaryImages - combine uploaded files and body data
-      let newGalleryImages = [];
-      if (req.uploadedFiles && req.uploadedFiles.gallaryImages && req.uploadedFiles.gallaryImages.length > 0) {
-        const uploadedGalleryImages = req.uploadedFiles.gallaryImages.map(file => file.url);
-        let bodyGalleryImages = [];
-        if (req.body.previous_gallery_images) {
-          if (Array.isArray(req.body.previous_gallery_images)) {
-            bodyGalleryImages = req.body.previous_gallery_images;
-          } else if (typeof req.body.previous_gallery_images === "string") {
-            bodyGalleryImages = JSON.parse(req.body.previous_gallery_images);
-          }
-        }
-        newGalleryImages = [...bodyGalleryImages, ...uploadedGalleryImages];
-      } else if (req.body.previous_gallery_images) {
-        if (Array.isArray(req.body.previous_gallery_images)) {
-          newGalleryImages = req.body.previous_gallery_images;
-        } else if (typeof req.body.previous_gallery_images === "string") {
-          newGalleryImages = JSON.parse(req.body.previous_gallery_images);
-        }
-      }
-
-      // Check for deleted gallaryImages - compare new gallaryImages with existing gallaryImages
-      const existingGalleryImages = existingTrip.gallaryImages || [];
-      const deletedGalleryImages = existingGalleryImages.filter(imageUrl => !newGalleryImages.includes(imageUrl));
-
-      // Add deleted images to cleanup list
+      // Handle gallaryImages — the request is authoritative for the gallery when
+      // it either uploads new files or sends `previous_gallery_images` (the kept
+      // existing URLs). When it does neither, the gallery is left untouched
+      // (partial update preserves it). This lets the admin ADD images (kept +
+      // uploaded) and also explicitly CLEAR the gallery (kept = [] with no
+      // uploads) without a stray save wiping it.
       const oldFilesToDelete = [];
-      if (deletedGalleryImages.length > 0) {
-        oldFilesToDelete.push(...deletedGalleryImages);
-      }
+      const hasUploads = !!(req.uploadedFiles && req.uploadedFiles.gallaryImages && req.uploadedFiles.gallaryImages.length > 0);
+      const galleryProvided = hasUploads || req.body.previous_gallery_images !== undefined;
 
-      // Set the new gallaryImages array
-      if (newGalleryImages.length > 0) {
+      if (galleryProvided) {
+        const parsePrev = (v) => {
+          if (Array.isArray(v)) return v;
+          if (typeof v === "string") { try { return JSON.parse(v); } catch { return []; } }
+          return [];
+        };
+        const keptGalleryImages = parsePrev(req.body.previous_gallery_images);
+        const uploadedGalleryImages = hasUploads
+          ? req.uploadedFiles.gallaryImages.map((file) => file.url)
+          : [];
+        // De-dupe so a repeated save with the same references never grows the list.
+        const newGalleryImages = [...new Set([...keptGalleryImages, ...uploadedGalleryImages])];
+
+        // Any existing image not in the new authoritative set is being removed.
+        const existingGalleryImages = existingTrip.gallaryImages || [];
+        const deletedGalleryImages = existingGalleryImages.filter((imageUrl) => !newGalleryImages.includes(imageUrl));
+        if (deletedGalleryImages.length > 0) oldFilesToDelete.push(...deletedGalleryImages);
+
+        // Authoritative snapshot — set even when empty (explicit clear).
         updateData.gallaryImages = newGalleryImages;
       }
 
