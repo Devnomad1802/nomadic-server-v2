@@ -392,9 +392,11 @@ export const updateBlog = async (req, res) => {
 export const getAllBlogs = async (req, res) => {
   try {
     // Public callers get published blogs only (legacy blogs have no status and
-    // are treated as published). The admin panel passes ?includeDrafts=true to
-    // also see drafts. This route is unauthenticated, so default to safe.
-    const includeDrafts = String(req.query.includeDrafts) === "true";
+    // are treated as published). Drafts are only ever returned to an
+    // authenticated admin (req.isAdminUser is set by the optionalAdmin
+    // middleware) who also opts in with ?includeDrafts=true.
+    const includeDrafts =
+      req.isAdminUser === true && String(req.query.includeDrafts) === "true";
     const filter = includeDrafts ? {} : { status: { $ne: "draft" } };
     const blog = await Blogs.find(filter).sort({ Date: -1 });
 

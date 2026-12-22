@@ -24,3 +24,22 @@ export const isAdmin = (req, res, next) => {
     return next();
   })(req, res, next);
 };
+
+/**
+ * optionalAdmin — soft authentication for routes that are public but expose
+ * extra data to admins (e.g. drafts). Verifies the JWT the same way isAdmin
+ * does, but NEVER rejects: public callers (no / invalid token, non-admin) are
+ * allowed through with req.isAdminUser = false. Admins get req.isAdminUser =
+ * true and req.user set. Downstream code decides what to reveal.
+ */
+export const optionalAdmin = (req, res, next) => {
+  passport.authenticate("jwt", { session: false }, (err, user) => {
+    if (!err && user && user.role === "Admin") {
+      req.user = user;
+      req.isAdminUser = true;
+    } else {
+      req.isAdminUser = false;
+    }
+    return next();
+  })(req, res, next);
+};
