@@ -181,8 +181,14 @@ export const uploadDraftMedia = async (req, res) => {
     ref = { field, url: up.url, key: up.key, originalName: req.file.originalname, size: req.file.size, mimetype: sniffed, isPrivate: false, draftScoped: true };
   }
 
+  // NOTE: media uploads do NOT bump `revision`. `revision` is the optimistic-
+  // concurrency guard for FORM-DATA saves only (a stale tab clobbering newer
+  // fields). Media is append-only and uploaded as part of the same Save action
+  // immediately after the form save, so counting it here would make a single
+  // logical save advance `revision` several times — drift the client can only
+  // recover from with a follow-up read, which, if stale, wedges every later
+  // save into a false DRAFT_CONFLICT.
   draft.media.push(ref);
-  draft.revision += 1;
   await draft.save();
   const saved = draft.media[draft.media.length - 1];
   return res.status(201).json({
@@ -228,8 +234,9 @@ export const deleteDraftMedia = async (req, res) => {
     if (m.isPrivate) await deletePrivateFromS3(m.key);
     else await deleteFromS3(m.key).catch(() => {});
   }
+  // See uploadDraftMedia: media changes must not advance the form-save
+  // concurrency counter.
   m.deleteOne();
-  draft.revision += 1;
   await draft.save();
   return res.status(200).json({ success: true, message: "Media removed" });
 };
