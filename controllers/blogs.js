@@ -37,7 +37,9 @@ export const addBlog = async (req, res) => {
     }
 
     try {
-      const { title, location, author, authorRole, authorBio, content1, content2, items, content, metaDescription, seoSlug, seoTitle } = req.body;
+      const { title, location, author, authorRole, authorBio, content1, content2, items, content, metaDescription, seoSlug, seoTitle, status } = req.body;
+      // Only "draft" or "published" are valid; anything else (or missing) → published.
+      const blogStatus = status === "draft" ? "draft" : "published";
 
       // Process Banner_Image
       let Banner_Image = null;
@@ -148,6 +150,7 @@ export const addBlog = async (req, res) => {
         metaDescription: metaDescription !== undefined ? metaDescription : "",
         seoSlug: seoSlug !== undefined ? seoSlug : "",
         seoTitle: seoTitle !== undefined ? seoTitle : "",
+        status: blogStatus,
         Date: new Date(new Date().toUTCString()),
       });
 
@@ -196,7 +199,7 @@ export const updateBlog = async (req, res) => {
     try {
       const updates = {};
       const updateData = req.body;
-      const { title, location, author, content1, content2, items, content, metaDescription, seoSlug, seoTitle } = updateData;
+      const { title, location, author, content1, content2, items, content, metaDescription, seoSlug, seoTitle, status } = updateData;
 
       // Conditionally add fields if they exist in the request body
       if (title !== undefined) updates.title = title;
@@ -207,6 +210,8 @@ export const updateBlog = async (req, res) => {
       if (metaDescription !== undefined) updates.metaDescription = metaDescription;
       if (seoSlug !== undefined) updates.seoSlug = seoSlug;
       if (seoTitle !== undefined) updates.seoTitle = seoTitle;
+      // Publication state (publish a draft, or move a blog back to draft).
+      if (status !== undefined) updates.status = status === "draft" ? "draft" : "published";
 
       // Process Banner_Image
       const oldFilesToDelete = [];
@@ -384,7 +389,12 @@ export const updateBlog = async (req, res) => {
 // get all blogs 
 export const getAllBlogs = async (req, res) => {
   try {
-    const blog = await Blogs.find().sort({ Date: -1 });
+    // Public callers get published blogs only (legacy blogs have no status and
+    // are treated as published). The admin panel passes ?includeDrafts=true to
+    // also see drafts. This route is unauthenticated, so default to safe.
+    const includeDrafts = String(req.query.includeDrafts) === "true";
+    const filter = includeDrafts ? {} : { status: { $ne: "draft" } };
+    const blog = await Blogs.find(filter).sort({ Date: -1 });
 
     // Respond with the list of blog
     return res
