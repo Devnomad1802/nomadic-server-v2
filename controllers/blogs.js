@@ -199,12 +199,14 @@ export const updateBlog = async (req, res) => {
     try {
       const updates = {};
       const updateData = req.body;
-      const { title, location, author, content1, content2, items, content, metaDescription, seoSlug, seoTitle, status } = updateData;
+      const { title, location, author, authorRole, authorBio, content1, content2, items, content, metaDescription, seoSlug, seoTitle, status } = updateData;
 
       // Conditionally add fields if they exist in the request body
       if (title !== undefined) updates.title = title;
       if (location !== undefined) updates.location = location;
       if (author !== undefined) updates.author = author;
+      if (authorRole !== undefined) updates.authorRole = authorRole;
+      if (authorBio !== undefined) updates.authorBio = authorBio;
       if (content1 !== undefined) updates.content1 = content1;
       if (content2 !== undefined) updates.content2 = content2;
       if (metaDescription !== undefined) updates.metaDescription = metaDescription;
