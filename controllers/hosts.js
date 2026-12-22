@@ -47,6 +47,18 @@ import { normalizeHostType, missingHostFields, firstMissingDocError, requiredHos
 // (missingHostFields / requiredHostFields). Independent keeps the full
 // commercial set; Nomadic Crew needs only a name.
 
+// Build the $or clauses for a host duplicate-check from only the fields that
+// actually have a value. Querying `{ panNumber: undefined }` (or "") would match
+// every host missing a PAN and wrongly report a duplicate — the cause of the
+// "A host with these details already exists" error when editing a PAN-less host.
+// Used by create and both update paths so the rule can't drift between them.
+export const buildHostDuplicateOr = ({ emailAddress, panNumber } = {}) => {
+  const or = [];
+  if (emailAddress) or.push({ emailAddress });
+  if (panNumber) or.push({ panNumber });
+  return or;
+};
+
 // Duplicate email/PAN as a { field: message } map.
 const duplicateHostFields = (dup, { emailAddress, panNumber } = {}) => {
   const fields = {};
@@ -201,9 +213,7 @@ export const createHost = async (req, res, next) => {
       // Check if host already exists with same email or PAN.
       // Only match on fields that are actually provided — otherwise an empty
       // PAN matches every PAN-less host and wrongly reports a duplicate.
-      const dupOr = [];
-      if (emailAddress) dupOr.push({ emailAddress });
-      if (panNumber) dupOr.push({ panNumber });
+      const dupOr = buildHostDuplicateOr({ emailAddress, panNumber });
       const existingHost = dupOr.length ? await Host.findOne({ $or: dupOr }) : null;
 
       if (existingHost) {
@@ -674,22 +684,20 @@ export const updateHost = async (req, res, next) => {
         }
       }
 
-      // Check for duplicate email or PAN if they're being updated
+      // Check for duplicate email or PAN if they're being updated.
+      // Only match on fields that actually have a value — otherwise an empty
+      // email/PAN matches every other host missing that field and wrongly
+      // reports a duplicate (and `{ field: undefined }` in a query matches
+      // null/missing docs). Mirrors createHost's guarded $or.
       if (updateData.emailAddress || updateData.panNumber) {
-        const duplicateCheck = await Host.findOne({
-          $and: [
-            { _id: { $ne: id } },
-            {
-              $or: [
-                {
-                  emailAddress:
-                    updateData.emailAddress || existingHost.emailAddress,
-                },
-                { panNumber: updateData.panNumber || existingHost.panNumber },
-              ],
-            },
-          ],
+        const dupOr = buildHostDuplicateOr({
+          emailAddress: updateData.emailAddress || existingHost.emailAddress,
+          panNumber: updateData.panNumber || existingHost.panNumber,
         });
+
+        const duplicateCheck = dupOr.length
+          ? await Host.findOne({ $and: [{ _id: { $ne: id } }, { $or: dupOr }] })
+          : null;
 
         if (duplicateCheck) {
           // Clean up uploaded files if duplicate found
@@ -1078,22 +1086,20 @@ export const updateHostPartial = async (req, res, next) => {
       // delete updateData.isVerified;
       delete updateData.createdAt;
 
-      // Check for duplicate email or PAN if they're being updated
+      // Check for duplicate email or PAN if they're being updated.
+      // Only match on fields that actually have a value — otherwise an empty
+      // email/PAN matches every other host missing that field and wrongly
+      // reports a duplicate (and `{ field: undefined }` in a query matches
+      // null/missing docs). Mirrors createHost's guarded $or.
       if (updateData.emailAddress || updateData.panNumber) {
-        const duplicateCheck = await Host.findOne({
-          $and: [
-            { _id: { $ne: id } },
-            {
-              $or: [
-                {
-                  emailAddress:
-                    updateData.emailAddress || existingHost.emailAddress,
-                },
-                { panNumber: updateData.panNumber || existingHost.panNumber },
-              ],
-            },
-          ],
+        const dupOr = buildHostDuplicateOr({
+          emailAddress: updateData.emailAddress || existingHost.emailAddress,
+          panNumber: updateData.panNumber || existingHost.panNumber,
         });
+
+        const duplicateCheck = dupOr.length
+          ? await Host.findOne({ $and: [{ _id: { $ne: id } }, { $or: dupOr }] })
+          : null;
 
         if (duplicateCheck) {
           // Clean up uploaded files if duplicate found
