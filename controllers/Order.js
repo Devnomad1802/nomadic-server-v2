@@ -3,7 +3,7 @@ import Razorpay from "razorpay";
 import crypto from "crypto";
 import { BadRequest, CustomError } from "../middlewares/index.js";
 import { Bookings, Trips, User } from "../models/index.js";
-import { isPartialAllowed, fmtBalanceDueDate } from "../utils/partialPayment.js";
+import { isPartialAllowed, fmtBalanceDueDate, resolveBalanceDueDays } from "../utils/partialPayment.js";
 import { secretForMode, keysForMode, AUTHORIZED_TEST_EMAIL } from "../services/paymentAvailability.js";
 
 // Sandbox isolation: a test (mode:"test") booking must never notify a real
@@ -130,6 +130,8 @@ export const buildBookingSnapshots = (trip, calc, { batchIndex = 0, partialAllow
     dropOff: trip.dropOff,
     firstBookingPrice: trip.firstBookingPrice,
     partialPaymentEnabled: partialAllowed === undefined ? !!trip.partialPaymentEnabled : !!partialAllowed,
+    // Snapshot so a later trip edit never changes a past invoice's due date.
+    balanceDueDays: resolveBalanceDueDays(trip.balanceDueDays),
     bannerImage: trip.bannerImage || trip.cardImage || null,
     seoSlug: trip.seoSlug || "",
     host: h
@@ -248,6 +250,7 @@ export const createSecureOrder = async (req, res) => {
       partialPaymentEnabled: trip.partialPaymentEnabled,
       firstBookingPrice: trip.firstBookingPrice,
       departure: batchDate,
+      balanceDueDays: trip.balanceDueDays,
     });
     const chargeNow = wantPartial && partialAllowed && firstPrice > 0 && firstPrice < calc.total ? firstPrice : calc.total;
     const finalType = chargeNow === calc.total ? "full" : "firstPayment";
@@ -420,7 +423,7 @@ export const finalizeBookingPaid = async (booking, opts = {}) => {
     try {
       const cdSnap = JSON.parse(booking.cardData || "{}");
       const dep = cdSnap?.cardDate?.batchDate || booking.batchDate;
-      if (remaining > 0) balanceDue = fmtBalanceDueDate(dep);
+      if (remaining > 0) balanceDue = fmtBalanceDueDate(dep, tripDoc?.balanceDueDays);
     } catch { /* noop */ }
     if (mayEmailBooking(booking, recipient)) await sendBookingConfirmationEmail(recipient, {
       customer_name: lead?.name || booking.userName || buyer?.name || "",

@@ -2,6 +2,14 @@ import { Trips, Categories, Host } from "../models/index.js";
 import { uploadFilesToS3, deleteMultipleFromS3 } from "../middlewares/index.js";
 import { getAllOccupancy, getBatchOccupancy, buildBatchAvailability } from "../services/seatAvailability.js";
 
+// Normalise the admin-entered "balance due N days before departure" field to a
+// positive integer, or null to fall back to the platform default (15).
+const parseBalanceDueDays = (v) => {
+  if (v === "" || v === null || v === undefined) return null;
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
 // Helper to clean up any files uploaded during the current request
 const cleanupUploadedFiles = async (req) => {
   if (!req.uploadedFiles) return;
@@ -123,6 +131,7 @@ export const AddTrip = async (req, res) => {
       date,
       firstBookingPrice,
       partialPaymentEnabled,
+      balanceDueDays,
       Inclusion,
       Exclusion,
       ThingsToCarry,
@@ -232,6 +241,7 @@ export const AddTrip = async (req, res) => {
         selectDate,
         firstBookingPrice,
         partialPaymentEnabled: partialPaymentEnabled === "true" || partialPaymentEnabled === true,
+        balanceDueDays: parseBalanceDueDays(balanceDueDays),
         date,
         addsection,
         Inclusion,
@@ -336,6 +346,7 @@ export const updateTrip = async (req, res) => {
       date,
       firstBookingPrice,
       partialPaymentEnabled,
+      balanceDueDays,
       Inclusion,
       Exclusion,
       ThingsToCarry,
@@ -467,6 +478,8 @@ export const updateTrip = async (req, res) => {
       if (firstBookingPrice) updateData.firstBookingPrice = firstBookingPrice;
       if (partialPaymentEnabled !== undefined)
         updateData.partialPaymentEnabled = partialPaymentEnabled === "true" || partialPaymentEnabled === true;
+      if (balanceDueDays !== undefined)
+        updateData.balanceDueDays = parseBalanceDueDays(balanceDueDays);
       if (addsection) updateData.addsection = addsection;
       if (Inclusion) updateData.Inclusion = Inclusion;
       if (Exclusion) updateData.Exclusion = Exclusion;
