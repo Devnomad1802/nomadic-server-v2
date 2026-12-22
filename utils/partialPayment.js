@@ -1,20 +1,27 @@
 // ─────────────────────────────────────────────────────────────
 // Single source of truth for the partial-payment system.
-// Balance is always due 15 days before the trip departs.
+// Balance is due N days before the trip departs, where N is the
+// trip's balanceDueDays (admin-configurable) or the platform default.
 // ─────────────────────────────────────────────────────────────
-export const BALANCE_DUE_DAYS_BEFORE = 15;
+export const BALANCE_DUE_DAYS_BEFORE = 15; // platform default when a trip has none
 
-// Balance due date = departure − 15 days. Returns a Date or null.
-export const balanceDueDate = (departure) => {
+// Normalise a trip's balanceDueDays to a positive integer, else the default.
+export const resolveBalanceDueDays = (balanceDueDays) => {
+  const n = Math.floor(Number(balanceDueDays));
+  return Number.isFinite(n) && n > 0 ? n : BALANCE_DUE_DAYS_BEFORE;
+};
+
+// Balance due date = departure − N days. Returns a Date or null.
+export const balanceDueDate = (departure, balanceDueDays) => {
   if (!departure) return null;
   const d = new Date(departure);
   if (isNaN(d)) return null;
-  d.setDate(d.getDate() - BALANCE_DUE_DAYS_BEFORE);
+  d.setDate(d.getDate() - resolveBalanceDueDays(balanceDueDays));
   return d;
 };
 
-export const fmtBalanceDueDate = (departure) => {
-  const d = balanceDueDate(departure);
+export const fmtBalanceDueDate = (departure, balanceDueDays) => {
+  const d = balanceDueDate(departure, balanceDueDays);
   return d
     ? d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
     : "";
@@ -24,12 +31,12 @@ export const fmtBalanceDueDate = (departure) => {
 // Rules:
 //  - trip.partialPaymentEnabled === false  → never (explicit admin off)
 //  - otherwise derive from a positive firstBookingPrice (back-compat)
-//  - AND the batch must depart more than 15 days out (else full only)
-export const isPartialAllowed = ({ partialPaymentEnabled, firstBookingPrice, departure }) => {
+//  - AND the batch must depart more than N days out (else full only)
+export const isPartialAllowed = ({ partialPaymentEnabled, firstBookingPrice, departure, balanceDueDays }) => {
   if (partialPaymentEnabled === false) return false;
   const price = Math.round(Number(firstBookingPrice) || 0);
   if (price <= 0) return false;
-  const due = balanceDueDate(departure);
+  const due = balanceDueDate(departure, balanceDueDays);
   if (!due) return false;
   return due.getTime() > Date.now();
 };

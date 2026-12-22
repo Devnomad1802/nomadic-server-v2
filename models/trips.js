@@ -26,6 +26,9 @@ const userSchema = mongoose.Schema({
   // Partial payment (book-now-pay-later). Undefined on legacy trips → derive
   // from firstBookingPrice > 0. Explicit false forces full payment.
   partialPaymentEnabled: { type: Boolean, required: false },
+  // How many days before departure the partial-payment balance is due.
+  // Admin-configurable per trip. Undefined/invalid → platform default (15).
+  balanceDueDays: { type: Number, required: false },
   Inclusion: { type: String, default: "" },
   Exclusion: { type: String, default: "" },
   ThingsToCarry: { type: String, default: "" },

@@ -24,11 +24,16 @@ const fmtDate = (d) => {
   const t = new Date(d);
   return isNaN(t) ? "—" : t.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 };
-const balanceDueDate = (departure) => {
+const BALANCE_DUE_DAYS_DEFAULT = 15;
+const resolveBalanceDueDays = (days) => {
+  const n = Math.floor(Number(days));
+  return Number.isFinite(n) && n > 0 ? n : BALANCE_DUE_DAYS_DEFAULT;
+};
+const balanceDueDate = (departure, days) => {
   if (!departure) return null;
   const d = new Date(departure);
   if (isNaN(d)) return null;
-  d.setDate(d.getDate() - 15);
+  d.setDate(d.getDate() - resolveBalanceDueDays(days));
   return d;
 };
 
@@ -63,7 +68,8 @@ export const invoiceData = (booking, user) => {
     custEmail: user?.email || booking.email || "—",
     custPhone: user?.phone || booking.phone || "—",
     travellers: Number(cd.numberOfTravelers || booking.travellersCount || 1),
-    balanceDue: fmtDate(balanceDueDate(start)),
+    balanceDueDays: resolveBalanceDueDays(pd?.balanceDueDays),
+    balanceDue: fmtDate(balanceDueDate(start, pd?.balanceDueDays)),
   };
 };
 
@@ -181,7 +187,7 @@ export const buildInvoicePdf = (booking, user) =>
         doc.roundedRect(M, y, noteW, 64, 8).fillAndStroke("#FBF3E4", "#EBD9B4");
         doc.font("Helvetica-Bold").fontSize(8).fillColor(AMBER).text("ADVANCE PAYMENT RECEIVED", M + 14, y + 12, { characterSpacing: 0.5 });
         doc.font("Helvetica").fontSize(8).fillColor("#8A6A3A").text(
-          `Balance of ${inr(d.remaining)} due by ${d.balanceDue} (15 days before departure). Seats confirmed against booking amount.`,
+          `Balance of ${inr(d.remaining)} due by ${d.balanceDue} (${d.balanceDueDays} days before departure). Seats confirmed against booking amount.`,
           M + 14, y + 27, { width: noteW - 28, lineGap: 2 });
       } else {
         doc.roundedRect(M, y, noteW, 54, 8).fillAndStroke("#EEF7F0", "#CBE5D2");
@@ -199,7 +205,7 @@ export const buildInvoicePdf = (booking, user) =>
       y += 14;
       doc.font("Helvetica").fontSize(7).fillColor("#8A8073").text(
         "Cancellation: Booking amount is non-refundable; cancellations follow the slab-based policy at nomadictownies.com/cancellation-and-refund.  " +
-        "Payment terms: For partial bookings the remaining balance is due 15 days before departure; non-payment may cancel the booking and forfeit the booking amount.  " +
+        `Payment terms: For partial bookings the remaining balance is due ${d.balanceDueDays} days before departure; non-payment may cancel the booking and forfeit the booking amount.  ` +
         "GST: Tax charged at 5% on tour operator services (without input tax credit) as applicable. This is a system-generated tax invoice and does not require a signature.  " +
         "Support: support@nomadictownies.com — all communication and disputes via the Nomadic Townies platform. Jurisdiction: Pune, Maharashtra.",
         M, y, { width: W - M * 2, lineGap: 2.5 });
