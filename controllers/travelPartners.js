@@ -5,7 +5,39 @@
 import { TravelPartner, TRAVEL_PARTNER_CATEGORIES } from "../models/index.js";
 import { uploadFilesToS3, deleteFromS3 } from "../middlewares/s3Upload.js";
 
-const PUBLIC_FIELDS = "-createdBy -logoKey -__v";
+const PUBLIC_FIELDS = "-createdBy -logoKey -__v -photos.key";
+
+const MAX_PHOTOS = 6;
+
+// Pasted photo URLs may arrive as an array, a JSON string, or a newline/comma list.
+const parsePhotoUrls = (val) => {
+  if (Array.isArray(val)) return val.map((s) => String(s).trim()).filter(Boolean);
+  if (typeof val === "string") {
+    const s = val.trim();
+    if (!s) return [];
+    if (s.startsWith("[")) {
+      try { const p = JSON.parse(s); return Array.isArray(p) ? p.map((x) => String(x).trim()).filter(Boolean) : []; }
+      catch { /* fall through to split */ }
+    }
+    return s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+  }
+  return [];
+};
+
+// The ordered list of EXISTING photos an edit wants to keep: a JSON array of
+// { url, key } (key optional). Order here is the desired display order.
+const parseKeptPhotos = (val) => {
+  let arr = val;
+  if (typeof val === "string") {
+    const s = val.trim();
+    if (!s) return [];
+    try { arr = JSON.parse(s); } catch { return []; }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map((p) => (p && typeof p === "object" ? { url: String(p.url || "").trim(), key: String(p.key || "").trim() } : { url: String(p || "").trim(), key: "" }))
+    .filter((p) => p.url);
+};
 
 const slugify = (str) =>
   String(str || "")
@@ -113,7 +145,10 @@ const applyBody = (target, body, { partial } = { partial: false }) => {
 // callback, so this handler can't simply be `async`).
 export const adminCreatePartner = (req, res) =>
   new Promise((resolve) => {
-    uploadFilesToS3([{ name: "logo", maxCount: 1 }])(req, res, async (err) => {
+    uploadFilesToS3([
+      { name: "logo", maxCount: 1 },
+      { name: "photos", maxCount: MAX_PHOTOS },
+    ])(req, res, async (err) => {
       if (err) { res.status(500).json({ success: false, message: "Logo upload failed" }); return resolve(); }
       try {
         const body = req.body || {};
@@ -130,6 +165,12 @@ export const adminCreatePartner = (req, res) =>
         const uploaded = req.uploadedFiles?.logo?.[0];
         if (uploaded?.url) { partner.logoUrl = uploaded.url; partner.logoKey = uploaded.key || ""; }
 
+        // Photos: pasted URLs first, then uploaded files (both capped at MAX_PHOTOS).
+        const photos = [];
+        for (const u of parsePhotoUrls(body.photoUrls)) photos.push({ url: u, key: "" });
+        for (const f of (req.uploadedFiles?.photos || [])) if (f?.url) photos.push({ url: f.url, key: f.key || "" });
+        partner.photos = photos.slice(0, MAX_PHOTOS);
+
         await partner.save();
         res.status(201).json({ success: true, data: partner });
       } catch (e) {
@@ -143,7 +184,10 @@ export const adminCreatePartner = (req, res) =>
 // PATCH /api/admin/travel-essentials/:id — multipart (optional `logo`) or JSON.
 export const adminUpdatePartner = (req, res) =>
   new Promise((resolve) => {
-    uploadFilesToS3([{ name: "logo", maxCount: 1 }])(req, res, async (err) => {
+    uploadFilesToS3([
+      { name: "logo", maxCount: 1 },
+      { name: "photos", maxCount: MAX_PHOTOS },
+    ])(req, res, async (err) => {
       if (err) { res.status(500).json({ success: false, message: "Logo upload failed" }); return resolve(); }
       try {
         const partner = await TravelPartner.findById(req.params.id);
@@ -163,6 +207,27 @@ export const adminUpdatePartner = (req, res) =>
           if (oldKey) deleteFromS3(oldKey).catch(() => {}); // best-effort orphan cleanup
         }
 
+        // Photos reconciliation — only when the edit mentions photos at all, so
+        // existing partners with no photo fields in the payload are untouched.
+        const newPhotoFiles = req.uploadedFiles?.photos || [];
+        const touchesPhotos =
+          body.existingPhotos !== undefined || body.photoUrls !== undefined || newPhotoFiles.length > 0;
+        if (touchesPhotos) {
+          const prev = Array.isArray(partner.photos) ? partner.photos : [];
+          const kept = parseKeptPhotos(body.existingPhotos); // ordered survivors
+          const keptIds = new Set(kept.flatMap((p) => [p.key, p.url].filter(Boolean)));
+
+          // Delete S3 objects for our photos the edit dropped (pasted URLs have no key).
+          for (const p of prev) {
+            if (p.key && !keptIds.has(p.key) && !keptIds.has(p.url)) deleteFromS3(p.key).catch(() => {});
+          }
+
+          const next = kept.map((p) => ({ url: p.url, key: p.key || "" }));
+          for (const u of parsePhotoUrls(body.photoUrls)) next.push({ url: u, key: "" });
+          for (const f of newPhotoFiles) if (f?.url) next.push({ url: f.url, key: f.key || "" });
+          partner.photos = next.slice(0, MAX_PHOTOS);
+        }
+
         await partner.save();
         res.json({ success: true, data: partner });
       } catch (e) {
@@ -178,6 +243,7 @@ export const adminDeletePartner = async (req, res) => {
   const partner = await TravelPartner.findByIdAndDelete(req.params.id).lean();
   if (!partner) return res.status(404).json({ success: false, message: "Partner not found" });
   if (partner.logoKey) deleteFromS3(partner.logoKey).catch(() => {}); // best-effort
+  for (const p of (partner.photos || [])) if (p?.key) deleteFromS3(p.key).catch(() => {});
   res.json({ success: true });
 };
 

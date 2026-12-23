@@ -15,6 +15,16 @@ export const TRAVEL_PARTNER_CATEGORIES = [
   "other",
 ];
 
+// A product photo: public url + S3 key (key kept private, like logoKey).
+// key is "" for pasted URLs (nothing of ours to delete).
+const partnerPhotoSchema = new mongoose.Schema(
+  {
+    url: { type: String, default: "" },
+    key: { type: String, default: "" },
+  },
+  { _id: false }
+);
+
 const travelPartnerSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true }, // e.g. "Agoda"
@@ -26,6 +36,14 @@ const travelPartnerSchema = new mongoose.Schema(
     ctaLabel: { type: String, default: "", trim: true }, // e.g. "Book hotels"
     logoUrl: { type: String, default: "" }, // uploaded or pasted image URL (public)
     logoKey: { type: String, default: "" }, // S3 key when uploaded (for replace/delete); empty for pasted URLs
+    photos: {
+      type: [partnerPhotoSchema], // product photos (first = main); up to 6
+      default: [],
+      validate: {
+        validator: (arr) => !Array.isArray(arr) || arr.length <= 6,
+        message: "A partner can have at most 6 photos",
+      },
+    },
     brandColor: { type: String, default: "" }, // optional accent hex, e.g. "#CF4A2C"
     highlights: { type: [String], default: [] }, // short perks, e.g. ["Free cancellation"]
     badge: { type: String, default: "", trim: true }, // e.g. "Editor's pick"
