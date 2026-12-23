@@ -1,0 +1,187 @@
+// Travel Essentials controllers.
+// Public: list published partners + outbound-click attribution.
+// Admin: full CRUD (behind isAdmin at the route layer). Logos go to public S3
+// via the shared uploadFilesToS3 middleware; optional pasted URL also accepted.
+import { TravelPartner, TRAVEL_PARTNER_CATEGORIES } from "../models/index.js";
+import { uploadFilesToS3, deleteFromS3 } from "../middlewares/s3Upload.js";
+
+const PUBLIC_FIELDS = "-createdBy -logoKey -__v";
+
+const slugify = (str) =>
+  String(str || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+
+// Ensure a unique slug (append -2, -3… on collision), excluding the current doc.
+const uniqueSlug = async (base, excludeId = null) => {
+  let slug = slugify(base) || "partner";
+  let candidate = slug;
+  for (let i = 2; ; i++) {
+    const clash = await TravelPartner.findOne({
+      slug: candidate,
+      ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    }).select("_id").lean();
+    if (!clash) return candidate;
+    candidate = `${slug}-${i}`;
+  }
+};
+
+// highlights may arrive as an array, a JSON string, or a newline/comma list.
+const parseHighlights = (val) => {
+  if (Array.isArray(val)) return val.map((s) => String(s).trim()).filter(Boolean).slice(0, 8);
+  if (typeof val === "string") {
+    const s = val.trim();
+    if (!s) return [];
+    if (s.startsWith("[")) {
+      try { const p = JSON.parse(s); return Array.isArray(p) ? p.map((x) => String(x).trim()).filter(Boolean).slice(0, 8) : []; }
+      catch { /* fall through to split */ }
+    }
+    return s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
+  }
+  return [];
+};
+
+const toBool = (v) => v === true || v === "true" || v === "1" || v === 1;
+
+// ── PUBLIC ───────────────────────────────────────────────────────────────────
+// GET /api/travel-essentials — published partners only, in page order.
+export const listPublicPartners = async (_req, res) => {
+  const partners = await TravelPartner.find({ status: "published" })
+    .select(PUBLIC_FIELDS)
+    .sort({ featured: -1, order: 1, createdAt: -1 })
+    .lean();
+  res.json({ success: true, count: partners.length, data: partners });
+};
+
+// POST /api/travel-essentials/:id/click — outbound attribution counter.
+// Fire-and-forget from the client; never blocks the link. Published only.
+export const trackClick = async (req, res) => {
+  const partner = await TravelPartner.findOneAndUpdate(
+    { _id: req.params.id, status: "published" },
+    { $inc: { clicks: 1 } },
+    { new: false }
+  ).select("_id").lean();
+  if (!partner) return res.status(404).json({ success: false, message: "Partner not found" });
+  res.json({ success: true });
+};
+
+// ── ADMIN ────────────────────────────────────────────────────────────────────
+// GET /api/admin/travel-essentials — all partners (incl. drafts).
+export const adminListPartners = async (_req, res) => {
+  const partners = await TravelPartner.find({})
+    .sort({ order: 1, createdAt: -1 })
+    .lean();
+  res.json({ success: true, count: partners.length, data: partners });
+};
+
+// GET /api/admin/travel-essentials/:id
+export const adminGetPartner = async (req, res) => {
+  const partner = await TravelPartner.findById(req.params.id).lean();
+  if (!partner) return res.status(404).json({ success: false, message: "Partner not found" });
+  res.json({ success: true, data: partner });
+};
+
+// Shared body → fields mapper (used by create + update). `partial` keeps
+// update from clobbering unspecified fields.
+const applyBody = (target, body, { partial } = { partial: false }) => {
+  const set = (key, val) => { if (!partial || body[key] !== undefined) target[key] = val; };
+  if (body.name !== undefined) target.name = String(body.name).trim();
+  if (body.category !== undefined) {
+    target.category = TRAVEL_PARTNER_CATEGORIES.includes(body.category) ? body.category : "other";
+  }
+  set("tagline", String(body.tagline ?? "").trim());
+  set("description", String(body.description ?? "").trim());
+  if (body.affiliateUrl !== undefined) target.affiliateUrl = String(body.affiliateUrl).trim();
+  set("ctaLabel", String(body.ctaLabel ?? "").trim());
+  set("brandColor", String(body.brandColor ?? "").trim());
+  set("badge", String(body.badge ?? "").trim());
+  set("discountNote", String(body.discountNote ?? "").trim());
+  set("coverage", String(body.coverage ?? "").trim());
+  if (body.highlights !== undefined) target.highlights = parseHighlights(body.highlights);
+  if (body.featured !== undefined) target.featured = toBool(body.featured);
+  if (body.status !== undefined) target.status = body.status === "draft" ? "draft" : "published";
+  if (body.order !== undefined) target.order = Number(body.order) || 0;
+  // logoUrl may be pasted directly (no file). A file upload overrides it later.
+  if (body.logoUrl !== undefined) target.logoUrl = String(body.logoUrl).trim();
+};
+
+// POST /api/admin/travel-essentials — multipart (optional `logo` file) or JSON.
+export const adminCreatePartner = (req, res) => {
+  uploadFilesToS3([{ name: "logo", maxCount: 1 }])(req, res, async (err) => {
+    if (err) return res.status(500).json({ success: false, message: "Logo upload failed" });
+    try {
+      const body = req.body || {};
+      if (!body.name || !String(body.name).trim()) {
+        return res.status(400).json({ success: false, message: "Name is required" });
+      }
+      if (!body.affiliateUrl || !String(body.affiliateUrl).trim()) {
+        return res.status(400).json({ success: false, message: "Affiliate URL is required" });
+      }
+      const partner = new TravelPartner({ createdBy: req.user?._id });
+      applyBody(partner, body, { partial: false });
+      partner.slug = await uniqueSlug(body.slug || body.name);
+
+      const uploaded = req.uploadedFiles?.logo?.[0];
+      if (uploaded?.url) { partner.logoUrl = uploaded.url; partner.logoKey = uploaded.key || ""; }
+
+      await partner.save();
+      res.status(201).json({ success: true, data: partner });
+    } catch (e) {
+      if (e?.code === 11000) return res.status(409).json({ success: false, message: "Slug already exists" });
+      res.status(500).json({ success: false, message: e?.message || "Could not create partner" });
+    }
+  });
+};
+
+// PATCH /api/admin/travel-essentials/:id — multipart (optional `logo`) or JSON.
+export const adminUpdatePartner = (req, res) => {
+  uploadFilesToS3([{ name: "logo", maxCount: 1 }])(req, res, async (err) => {
+    if (err) return res.status(500).json({ success: false, message: "Logo upload failed" });
+    try {
+      const partner = await TravelPartner.findById(req.params.id);
+      if (!partner) return res.status(404).json({ success: false, message: "Partner not found" });
+
+      const body = req.body || {};
+      applyBody(partner, body, { partial: true });
+      if (body.name !== undefined || body.slug !== undefined) {
+        partner.slug = await uniqueSlug(body.slug || partner.name, partner._id);
+      }
+
+      const uploaded = req.uploadedFiles?.logo?.[0];
+      if (uploaded?.url) {
+        const oldKey = partner.logoKey;
+        partner.logoUrl = uploaded.url;
+        partner.logoKey = uploaded.key || "";
+        if (oldKey) deleteFromS3(oldKey).catch(() => {}); // best-effort orphan cleanup
+      }
+
+      await partner.save();
+      res.json({ success: true, data: partner });
+    } catch (e) {
+      if (e?.code === 11000) return res.status(409).json({ success: false, message: "Slug already exists" });
+      res.status(500).json({ success: false, message: e?.message || "Could not update partner" });
+    }
+  });
+};
+
+// DELETE /api/admin/travel-essentials/:id
+export const adminDeletePartner = async (req, res) => {
+  const partner = await TravelPartner.findByIdAndDelete(req.params.id).lean();
+  if (!partner) return res.status(404).json({ success: false, message: "Partner not found" });
+  if (partner.logoKey) deleteFromS3(partner.logoKey).catch(() => {}); // best-effort
+  res.json({ success: true });
+};
+
+// POST /api/admin/travel-essentials/reorder — body { items: [{ id, order }] }.
+export const adminReorderPartners = async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (!items.length) return res.status(400).json({ success: false, message: "No items to reorder" });
+  await Promise.all(
+    items
+      .filter((it) => it && it.id)
+      .map((it) => TravelPartner.updateOne({ _id: it.id }, { $set: { order: Number(it.order) || 0 } }))
+  );
+  res.json({ success: true });
+};
