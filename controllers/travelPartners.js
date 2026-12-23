@@ -108,63 +108,70 @@ const applyBody = (target, body, { partial } = { partial: false }) => {
 };
 
 // POST /api/admin/travel-essentials — multipart (optional `logo` file) or JSON.
-export const adminCreatePartner = (req, res) => {
-  uploadFilesToS3([{ name: "logo", maxCount: 1 }])(req, res, async (err) => {
-    if (err) return res.status(500).json({ success: false, message: "Logo upload failed" });
-    try {
-      const body = req.body || {};
-      if (!body.name || !String(body.name).trim()) {
-        return res.status(400).json({ success: false, message: "Name is required" });
-      }
-      if (!body.affiliateUrl || !String(body.affiliateUrl).trim()) {
-        return res.status(400).json({ success: false, message: "Affiliate URL is required" });
-      }
-      const partner = new TravelPartner({ createdBy: req.user?._id });
-      applyBody(partner, body, { partial: false });
-      partner.slug = await uniqueSlug(body.slug || body.name);
+// Returns a Promise that settles once the response is sent, so the catchAsync
+// wrapper's .catch(next) has something to attach to (the upload runs in a
+// callback, so this handler can't simply be `async`).
+export const adminCreatePartner = (req, res) =>
+  new Promise((resolve) => {
+    uploadFilesToS3([{ name: "logo", maxCount: 1 }])(req, res, async (err) => {
+      if (err) { res.status(500).json({ success: false, message: "Logo upload failed" }); return resolve(); }
+      try {
+        const body = req.body || {};
+        if (!body.name || !String(body.name).trim()) {
+          res.status(400).json({ success: false, message: "Name is required" }); return resolve();
+        }
+        if (!body.affiliateUrl || !String(body.affiliateUrl).trim()) {
+          res.status(400).json({ success: false, message: "Affiliate URL is required" }); return resolve();
+        }
+        const partner = new TravelPartner({ createdBy: req.user?._id });
+        applyBody(partner, body, { partial: false });
+        partner.slug = await uniqueSlug(body.slug || body.name);
 
-      const uploaded = req.uploadedFiles?.logo?.[0];
-      if (uploaded?.url) { partner.logoUrl = uploaded.url; partner.logoKey = uploaded.key || ""; }
+        const uploaded = req.uploadedFiles?.logo?.[0];
+        if (uploaded?.url) { partner.logoUrl = uploaded.url; partner.logoKey = uploaded.key || ""; }
 
-      await partner.save();
-      res.status(201).json({ success: true, data: partner });
-    } catch (e) {
-      if (e?.code === 11000) return res.status(409).json({ success: false, message: "Slug already exists" });
-      res.status(500).json({ success: false, message: e?.message || "Could not create partner" });
-    }
+        await partner.save();
+        res.status(201).json({ success: true, data: partner });
+      } catch (e) {
+        if (e?.code === 11000) res.status(409).json({ success: false, message: "Slug already exists" });
+        else res.status(500).json({ success: false, message: e?.message || "Could not create partner" });
+      }
+      resolve();
+    });
   });
-};
 
 // PATCH /api/admin/travel-essentials/:id — multipart (optional `logo`) or JSON.
-export const adminUpdatePartner = (req, res) => {
-  uploadFilesToS3([{ name: "logo", maxCount: 1 }])(req, res, async (err) => {
-    if (err) return res.status(500).json({ success: false, message: "Logo upload failed" });
-    try {
-      const partner = await TravelPartner.findById(req.params.id);
-      if (!partner) return res.status(404).json({ success: false, message: "Partner not found" });
+export const adminUpdatePartner = (req, res) =>
+  new Promise((resolve) => {
+    uploadFilesToS3([{ name: "logo", maxCount: 1 }])(req, res, async (err) => {
+      if (err) { res.status(500).json({ success: false, message: "Logo upload failed" }); return resolve(); }
+      try {
+        const partner = await TravelPartner.findById(req.params.id);
+        if (!partner) { res.status(404).json({ success: false, message: "Partner not found" }); return resolve(); }
 
-      const body = req.body || {};
-      applyBody(partner, body, { partial: true });
-      if (body.name !== undefined || body.slug !== undefined) {
-        partner.slug = await uniqueSlug(body.slug || partner.name, partner._id);
+        const body = req.body || {};
+        applyBody(partner, body, { partial: true });
+        if (body.name !== undefined || body.slug !== undefined) {
+          partner.slug = await uniqueSlug(body.slug || partner.name, partner._id);
+        }
+
+        const uploaded = req.uploadedFiles?.logo?.[0];
+        if (uploaded?.url) {
+          const oldKey = partner.logoKey;
+          partner.logoUrl = uploaded.url;
+          partner.logoKey = uploaded.key || "";
+          if (oldKey) deleteFromS3(oldKey).catch(() => {}); // best-effort orphan cleanup
+        }
+
+        await partner.save();
+        res.json({ success: true, data: partner });
+      } catch (e) {
+        if (e?.code === 11000) res.status(409).json({ success: false, message: "Slug already exists" });
+        else res.status(500).json({ success: false, message: e?.message || "Could not update partner" });
       }
-
-      const uploaded = req.uploadedFiles?.logo?.[0];
-      if (uploaded?.url) {
-        const oldKey = partner.logoKey;
-        partner.logoUrl = uploaded.url;
-        partner.logoKey = uploaded.key || "";
-        if (oldKey) deleteFromS3(oldKey).catch(() => {}); // best-effort orphan cleanup
-      }
-
-      await partner.save();
-      res.json({ success: true, data: partner });
-    } catch (e) {
-      if (e?.code === 11000) return res.status(409).json({ success: false, message: "Slug already exists" });
-      res.status(500).json({ success: false, message: e?.message || "Could not update partner" });
-    }
+      resolve();
+    });
   });
-};
 
 // DELETE /api/admin/travel-essentials/:id
 export const adminDeletePartner = async (req, res) => {
