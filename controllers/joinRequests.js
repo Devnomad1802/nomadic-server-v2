@@ -322,12 +322,23 @@ async function hostDecision(req, res, action) {
     return res.status(403).json({ success: false, message: "This trip is no longer assigned to you." });
   }
 
-  const target = action === "approve" ? "approved" : action === "decline" ? "declined" : "revoked";
+  const target = action === "approve" ? "approved"
+    : action === "decline" ? "declined"
+    : action === "call" ? "call_scheduled"
+    : "revoked";
   if (!canTransition(app.status, target)) {
     return res.status(409).json({ success: false, message: `Cannot ${action} a ${app.status} request.` });
   }
 
   const now = new Date();
+  // Marking an intro call is not a decision: record it and stop there.
+  if (target === "call_scheduled") {
+    app.status = target;
+    app.audit.push({ action: target, actorType: "host", actorId: String(host._id), at: now, note: String(req.body?.note || "").slice(0, 300) });
+    await app.save();
+    return res.json({ success: true, data: { id: String(app._id), status: app.status } });
+  }
+
   app.status = target;
   app.decidedAt = now;
   app.decidedByType = "host";
@@ -347,6 +358,7 @@ async function hostDecision(req, res, action) {
 export const hostApproveJoinRequest = (req, res) => hostDecision(req, res, "approve");
 export const hostDeclineJoinRequest = (req, res) => hostDecision(req, res, "decline");
 export const hostRevokeJoinRequest = (req, res) => hostDecision(req, res, "revoke");
+export const hostScheduleCallJoinRequest = (req, res) => hostDecision(req, res, "call");
 
 /* ------------------------------------------------------------------ *
  *  Admin oversight (isAdmin)
@@ -413,21 +425,13 @@ export const adminListJoinRequests = async (req, res) => {
   return res.json({ success: true, data: enriched, total, page: Number(page) || 1, limit: lim });
 };
 
-// Shared admin Approve/Decline handler — allowed ONLY for trips whose host has
-// no dashboard access (e.g. Nomadic Crew). Independent hosts with dashboard
-// access continue to decide their own requests in the host portal.
+// Shared admin Approve/Decline handler. The admin (Nomadic Townies) can decide
+// any request, whichever host runs the trip; hosts with dashboard access can
+// still decide their own requests in the host portal. Every admin decision is
+// audited with actorType "admin".
 async function adminDecision(req, res, action) {
   const app = await TripApplication.findById(req.params.id);
   if (!app) return res.status(404).json({ success: false, message: "Request not found." });
-
-  const host = app.hostId ? await Host.findById(app.hostId).select("dashboardAccess hostName hostTitle").lean() : null;
-  if (host && host.dashboardAccess !== false) {
-    return res.status(409).json({
-      success: false,
-      message: "This host manages their own join requests in the host dashboard.",
-      code: "HOST_MANAGED",
-    });
-  }
 
   const target = action === "approve" ? "approved" : "declined";
   if (!canTransition(app.status, target)) {
@@ -459,6 +463,26 @@ async function adminDecision(req, res, action) {
 
 export const adminApproveJoinRequest = (req, res) => adminDecision(req, res, "approve");
 export const adminDeclineJoinRequest = (req, res) => adminDecision(req, res, "decline");
+
+// POST /admin/join-requests/:id/call-scheduled  (mark that an intro call is
+// booked; still pre-decision, the admin approves or declines after the call)
+export const adminScheduleCallJoinRequest = async (req, res) => {
+  const app = await TripApplication.findById(req.params.id);
+  if (!app) return res.status(404).json({ success: false, message: "Request not found." });
+  if (!canTransition(app.status, "call_scheduled")) {
+    return res.status(409).json({ success: false, message: `Cannot mark a ${app.status} request as call scheduled.` });
+  }
+  app.status = "call_scheduled";
+  app.audit.push({
+    action: "call_scheduled",
+    actorType: "admin",
+    actorId: String(req.user?._id || ""),
+    at: new Date(),
+    note: String(req.body?.note || "").slice(0, 300),
+  });
+  await app.save();
+  return res.json({ success: true, data: { id: String(app._id), status: app.status } });
+};
 
 // POST /admin/join-requests/:id/revoke  (audited override)
 export const adminRevokeJoinRequest = async (req, res) => {

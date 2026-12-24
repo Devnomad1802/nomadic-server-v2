@@ -11,6 +11,7 @@ import {
   adminApproveJoinRequest,
   adminDeclineJoinRequest,
   adminRevokeJoinRequest,
+  adminScheduleCallJoinRequest,
 } from "../controllers/joinRequests.js";
 
 const auth = passport.authenticate("jwt", { session: false });
@@ -30,5 +31,6 @@ JoinRequestRoutes.get("/admin/join-requests", isAdmin, catchAsync(adminListJoinR
 JoinRequestRoutes.post("/admin/join-requests/:id/approve", isAdmin, catchAsync(adminApproveJoinRequest));
 JoinRequestRoutes.post("/admin/join-requests/:id/decline", isAdmin, catchAsync(adminDeclineJoinRequest));
 JoinRequestRoutes.post("/admin/join-requests/:id/revoke", isAdmin, catchAsync(adminRevokeJoinRequest));
+JoinRequestRoutes.post("/admin/join-requests/:id/call-scheduled", isAdmin, catchAsync(adminScheduleCallJoinRequest));
 
 export default JoinRequestRoutes;
