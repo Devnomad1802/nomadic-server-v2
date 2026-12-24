@@ -8,6 +8,8 @@ import {
   myApplications,
   withdrawApplication,
   adminListJoinRequests,
+  adminApproveJoinRequest,
+  adminDeclineJoinRequest,
   adminRevokeJoinRequest,
 } from "../controllers/joinRequests.js";
 
@@ -25,6 +27,8 @@ JoinRequestRoutes.post("/join-requests/:id/withdraw", auth, catchAsync(withdrawA
 
 // ── Admin oversight ──
 JoinRequestRoutes.get("/admin/join-requests", isAdmin, catchAsync(adminListJoinRequests));
+JoinRequestRoutes.post("/admin/join-requests/:id/approve", isAdmin, catchAsync(adminApproveJoinRequest));
+JoinRequestRoutes.post("/admin/join-requests/:id/decline", isAdmin, catchAsync(adminDeclineJoinRequest));
 JoinRequestRoutes.post("/admin/join-requests/:id/revoke", isAdmin, catchAsync(adminRevokeJoinRequest));
 
 export default JoinRequestRoutes;
