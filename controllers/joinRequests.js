@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { TripApplication } from "../models/tripApplications.js";
 import { Trips, User } from "../models/index.js";
 import { Host } from "../models/hosts.js";
@@ -331,6 +332,27 @@ export const hostRevokeJoinRequest = (req, res) => hostDecision(req, res, "revok
  *  Admin oversight (isAdmin)
  * ------------------------------------------------------------------ */
 
+// Exported helper so self-checks can verify admin enrichment without leaking
+// traveller PII into host-facing views (toHostView never calls this).
+export function formatAdminJoinRequest(row, { tripById, userById, hostById }) {
+  const trip = tripById.get(String(row.tripId)) || null;
+  const user = userById.get(String(row.userId)) || null;
+  const host = hostById.get(String(row.hostId)) || null;
+  return {
+    ...row,
+    tripTitle: trip?.title || "",
+    tripSlug: trip?.seoSlug || "",
+    hostName: host?.hostTitle || host?.hostName || "",
+    traveller: user
+      ? {
+          name: user.name || "",
+          email: user.email || "",
+          phone: user.phone || "",
+        }
+      : { name: "", email: "", phone: "" },
+  };
+}
+
 // GET /admin/join-requests
 export const adminListJoinRequests = async (req, res) => {
   const { status, tripId, hostId, page = 1, limit = 25 } = req.query;
@@ -346,7 +368,29 @@ export const adminListJoinRequests = async (req, res) => {
     TripApplication.find(filter).sort({ createdAt: -1 }).skip(skip).limit(lim).lean(),
     TripApplication.countDocuments(filter),
   ]);
-  return res.json({ success: true, data: rows, total, page: Number(page) || 1, limit: lim });
+
+  const toValidIds = (ids) =>
+    [...new Set(ids.map((x) => String(x || "")).filter((x) => mongoose.Types.ObjectId.isValid(x)))];
+
+  const tripIds = toValidIds(rows.map((r) => r.tripId));
+  const userIds = toValidIds(rows.map((r) => r.userId));
+  const hostIds = toValidIds(rows.map((r) => r.hostId));
+
+  const [trips, users, hosts] = await Promise.all([
+    tripIds.length ? Trips.find({ _id: { $in: tripIds } }).select("title seoSlug").lean() : [],
+    userIds.length ? User.find({ _id: { $in: userIds } }).select("name email phone").lean() : [],
+    hostIds.length ? Host.find({ _id: { $in: hostIds } }).select("hostName hostTitle").lean() : [],
+  ]);
+
+  const tripById = new Map(trips.map((t) => [String(t._id), t]));
+  const userById = new Map(users.map((u) => [String(u._id), u]));
+  const hostById = new Map(hosts.map((h) => [String(h._id), h]));
+
+  const enriched = rows.map((row) =>
+    formatAdminJoinRequest(row, { tripById, userById, hostById })
+  );
+
+  return res.json({ success: true, data: enriched, total, page: Number(page) || 1, limit: lim });
 };
 
 // POST /admin/join-requests/:id/revoke  (audited override)
