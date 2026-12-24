@@ -14,6 +14,42 @@ import {
 
 const CLIENT_URL = process.env.CLIENT_URL || "https://nomadictownies.com";
 
+function sanitizeContact(c = {}, user = {}) {
+  const src = c && typeof c === "object" ? c : {};
+  const clean = (v, n) => String(v ?? "").trim().slice(0, n);
+  return {
+    name: clean(src.name, 120) || clean(user?.name, 120),
+    email: clean(src.email, 160) || clean(user?.email, 160),
+    phone: clean(src.phone, 40) || clean(user?.phone, 40),
+  };
+}
+
+// Shared helper to notify traveller in-app after an approval decision.
+async function notifyTravellerDecision(app, trip, target) {
+  try {
+    const titleMap = { approved: "You're invited!", declined: "Request update", revoked: "Invitation withdrawn" };
+    const bodyMap = {
+      approved: `Your request to join "${trip?.title || "the trip"}" was approved. Book within ${DEFAULT_EXPIRY_HOURS}h.`,
+      declined: `Your request to join "${trip?.title || "the trip"}" was not accepted this time.`,
+      revoked: `Your invitation for "${trip?.title || "the trip"}" is no longer available.`,
+    };
+    await Notification.create({
+      recipientType: "user",
+      recipientId: String(app.userId),
+      type: `application_${target}`,
+      title: titleMap[target],
+      body: bodyMap[target],
+      data: {
+        tripId: app.tripId,
+        applicationId: String(app._id),
+        link: `${CLIENT_URL}/trips/${trip?.seoSlug || app.tripId}`,
+      },
+    });
+  } catch (e) {
+    console.error("notify traveller failed:", e?.message || e);
+  }
+}
+
 // Whitelist + sanitize the traveller-introduction answers. Every field is
 // optional; unknown keys are dropped. No PII beyond what the traveller types.
 const str = (v, n = 1000) => String(v ?? "").slice(0, n);
@@ -109,7 +145,7 @@ export const applyToTrip = async (req, res) => {
   const user = req.user;
   if (!user?._id) return res.status(401).json({ success: false, message: "Login required." });
 
-  const { tripId, batchIndex, partySize, bookingOption, answers } = req.body || {};
+  const { tripId, batchIndex, partySize, bookingOption, answers, contact } = req.body || {};
   if (!tripId) return res.status(400).json({ success: false, message: "tripId is required." });
 
   const trip = await Trips.findById(tripId).select("bookingMode host title enableBooking Status showOnWebsite");
@@ -150,6 +186,7 @@ export const applyToTrip = async (req, res) => {
       batchIndex: bIdx,
       partySize: pSize,
       bookingOption: typeof bookingOption === "string" ? bookingOption.slice(0, 120) : "",
+      contact: sanitizeContact(contact, user),
       answers: sanitizeAnswers(answers),
       status: "pending",
       audit: [{ action: "created", actorType: "customer", actorId: String(user._id), at: now }],
@@ -302,24 +339,7 @@ async function hostDecision(req, res, action) {
   await app.save();
 
   // Notify the traveller in-app (additive). Best-effort.
-  try {
-    const titleMap = { approved: "You're invited!", declined: "Request update", revoked: "Invitation withdrawn" };
-    const bodyMap = {
-      approved: `Your request to join "${trip.title}" was approved. Book within ${DEFAULT_EXPIRY_HOURS}h.`,
-      declined: `Your request to join "${trip.title}" was not accepted this time.`,
-      revoked: `Your invitation for "${trip.title}" is no longer available.`,
-    };
-    await Notification.create({
-      recipientType: "user",
-      recipientId: String(app.userId),
-      type: `application_${target}`,
-      title: titleMap[target],
-      body: bodyMap[target],
-      data: { tripId: app.tripId, applicationId: String(app._id), link: `${CLIENT_URL}/trips/${trip.seoSlug || app.tripId}` },
-    });
-  } catch (e) {
-    console.error("notify traveller failed:", e?.message || e);
-  }
+  await notifyTravellerDecision(app, trip, target);
 
   return res.json({ success: true, data: { id: String(app._id), status: app.status, expiresAt: app.expiresAt || null } });
 }
@@ -338,18 +358,18 @@ export function formatAdminJoinRequest(row, { tripById, userById, hostById }) {
   const trip = tripById.get(String(row.tripId)) || null;
   const user = userById.get(String(row.userId)) || null;
   const host = hostById.get(String(row.hostId)) || null;
+  const fallback = row.contact || {};
   return {
     ...row,
     tripTitle: trip?.title || "",
     tripSlug: trip?.seoSlug || "",
     hostName: host?.hostTitle || host?.hostName || "",
-    traveller: user
-      ? {
-          name: user.name || "",
-          email: user.email || "",
-          phone: user.phone || "",
-        }
-      : { name: "", email: "", phone: "" },
+    hostHasDashboardAccess: host ? host.dashboardAccess !== false : false,
+    traveller: {
+      name: user?.name || fallback.name || "",
+      email: user?.email || fallback.email || "",
+      phone: user?.phone || fallback.phone || "",
+    },
   };
 }
 
@@ -379,7 +399,7 @@ export const adminListJoinRequests = async (req, res) => {
   const [trips, users, hosts] = await Promise.all([
     tripIds.length ? Trips.find({ _id: { $in: tripIds } }).select("title seoSlug").lean() : [],
     userIds.length ? User.find({ _id: { $in: userIds } }).select("name email phone").lean() : [],
-    hostIds.length ? Host.find({ _id: { $in: hostIds } }).select("hostName hostTitle").lean() : [],
+    hostIds.length ? Host.find({ _id: { $in: hostIds } }).select("hostName hostTitle dashboardAccess").lean() : [],
   ]);
 
   const tripById = new Map(trips.map((t) => [String(t._id), t]));
@@ -392,6 +412,53 @@ export const adminListJoinRequests = async (req, res) => {
 
   return res.json({ success: true, data: enriched, total, page: Number(page) || 1, limit: lim });
 };
+
+// Shared admin Approve/Decline handler — allowed ONLY for trips whose host has
+// no dashboard access (e.g. Nomadic Crew). Independent hosts with dashboard
+// access continue to decide their own requests in the host portal.
+async function adminDecision(req, res, action) {
+  const app = await TripApplication.findById(req.params.id);
+  if (!app) return res.status(404).json({ success: false, message: "Request not found." });
+
+  const host = app.hostId ? await Host.findById(app.hostId).select("dashboardAccess hostName hostTitle").lean() : null;
+  if (host && host.dashboardAccess !== false) {
+    return res.status(409).json({
+      success: false,
+      message: "This host manages their own join requests in the host dashboard.",
+      code: "HOST_MANAGED",
+    });
+  }
+
+  const target = action === "approve" ? "approved" : "declined";
+  if (!canTransition(app.status, target)) {
+    return res.status(409).json({ success: false, message: `Cannot ${action} a ${app.status} request.` });
+  }
+
+  const now = new Date();
+  app.status = target;
+  app.decidedAt = now;
+  app.decidedByType = "admin";
+  app.decidedById = String(req.user?._id || "");
+  if (target === "approved") {
+    app.expiresAt = computeExpiry(now, DEFAULT_EXPIRY_HOURS);
+  }
+  app.audit.push({
+    action: target,
+    actorType: "admin",
+    actorId: String(req.user?._id || ""),
+    at: now,
+    note: String(req.body?.note || "").slice(0, 300),
+  });
+  await app.save();
+
+  const trip = await Trips.findById(app.tripId).select("title seoSlug").lean();
+  await notifyTravellerDecision(app, trip, target);
+
+  return res.json({ success: true, data: { id: String(app._id), status: app.status, expiresAt: app.expiresAt || null } });
+}
+
+export const adminApproveJoinRequest = (req, res) => adminDecision(req, res, "approve");
+export const adminDeclineJoinRequest = (req, res) => adminDecision(req, res, "decline");
 
 // POST /admin/join-requests/:id/revoke  (audited override)
 export const adminRevokeJoinRequest = async (req, res) => {

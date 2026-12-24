@@ -47,6 +47,15 @@ const tripApplicationSchema = new mongoose.Schema(
     // intends to book. Stored for host context + scope check; NOT a price.
     bookingOption: { type: String, default: "" },
 
+    // Optional contact fallback captured from Step 1 of the Request to Join
+    // form (used by admin only when the traveller's profile is incomplete).
+    // NEVER exposed in host-facing projections.
+    contact: {
+      name: { type: String, default: "" },
+      email: { type: String, default: "" },
+      phone: { type: String, default: "" },
+    },
+
     // ── Application answers ──
     // Legacy minimal set (kept for backward compatibility with existing docs)
     // plus the four-step "traveller introduction" fields. All optional; old
