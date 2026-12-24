@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { formatAdminJoinRequest } from "../controllers/joinRequests.js";
+import { canTransition } from "../services/approvalGate.js";
 
 console.log("joinRequests self-check:");
 
@@ -62,3 +63,12 @@ assert.deepEqual(missing.traveller, { name: "", email: "", phone: "" });
 console.log("  ✓ formatAdminJoinRequest handles missing linked records safely");
 
 console.log("joinRequests self-check: 3/3 groups passed.");
+
+// Admin flow: pending -> call scheduled -> approved (or declined); no going back.
+assert.equal(canTransition("pending", "call_scheduled"), true);
+assert.equal(canTransition("call_scheduled", "approved"), true);
+assert.equal(canTransition("call_scheduled", "declined"), true);
+assert.equal(canTransition("pending", "approved"), true);
+assert.equal(canTransition("approved", "call_scheduled"), false);
+assert.equal(canTransition("revoked", "approved"), false);
+console.log("  ✓ admin flow transitions: pending → call scheduled → approved/declined");

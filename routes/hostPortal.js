@@ -38,6 +38,7 @@ import {
   hostApproveJoinRequest,
   hostDeclineJoinRequest,
   hostRevokeJoinRequest,
+  hostScheduleCallJoinRequest,
 } from "../controllers/joinRequests.js";
 
 /* Host Portal routes — JWT required on every endpoint. Mounted at
@@ -92,6 +93,7 @@ HostPortalRoutes.get("/me/join-requests", auth, catchAsync(hostListJoinRequests)
 HostPortalRoutes.post("/me/join-requests/:id/approve", auth, catchAsync(hostApproveJoinRequest));
 HostPortalRoutes.post("/me/join-requests/:id/decline", auth, catchAsync(hostDeclineJoinRequest));
 HostPortalRoutes.post("/me/join-requests/:id/revoke", auth, catchAsync(hostRevokeJoinRequest));
+HostPortalRoutes.post("/me/join-requests/:id/call-scheduled", auth, catchAsync(hostScheduleCallJoinRequest));
 HostPortalRoutes.post("/me/notifications/read", auth, catchAsync(markMyNotificationsRead));
 
 // Admin-only: approve a host application → create/link login + email credentials.
