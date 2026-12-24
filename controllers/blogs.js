@@ -286,7 +286,13 @@ export const updateBlog = async (req, res) => {
         }
       }
 
-      // Process items array and map image indices to actual image URLs
+      // Process items array. Each image section either keeps a photo the blog
+      // already has (the admin sends its imageUrl) or uses a newly uploaded
+      // file. New files arrive as images[0], images[1], ... in the order their
+      // sections appear, so the Nth image section without a kept imageUrl gets
+      // the Nth uploaded file. This is what keeps the photos in the order the
+      // admin arranged them (the old code mapped imageIndex into a mixed list
+      // of new + old photos, which shuffled them on every edit).
       if (items !== undefined || content !== undefined) {
         let processedItems = [];
 
@@ -306,30 +312,61 @@ export const updateBlog = async (req, res) => {
             itemsArray = [];
           }
 
-          processedItems = itemsArray.map(item => {
+          // Photos this blog already has: only these may be kept by URL.
+          const knownImageUrls = new Set([
+            ...(existingBlog.images || []),
+            ...(existingBlog.Add_Image || []),
+            ...(existingBlog.items || []).map((it) => it?.imageUrl).filter(Boolean),
+          ]);
+          // Existing captions by photo, so an edit that sends no caption keeps it.
+          const captionByUrl = new Map();
+          (existingBlog.items || []).forEach((it) => {
+            if (it?.type === 'image' && it.imageUrl) captionByUrl.set(it.imageUrl, it.caption || "");
+          });
+
+          let newFileCursor = 0;
+          processedItems = itemsArray.map((item, idx) => {
             const processedItem = {
-              order: item.order || 0,
+              order: Number(item.order) || idx + 1,
               type: item.type || 'content',
             };
 
-            if (item.type === 'image' && item.imageIndex !== undefined) {
-              // Map imageIndex to actual image URL from allImages array
-              const imageIndex = parseInt(item.imageIndex);
-              if (allImages[imageIndex] !== undefined) {
-                processedItem.imageUrl = allImages[imageIndex];
-                processedItem.imageIndex = imageIndex;
-              } else if (uploadedImages[imageIndex] !== undefined) {
-                // Fallback to uploaded images if not in allImages yet
-                processedItem.imageUrl = uploadedImages[imageIndex];
-                processedItem.imageIndex = imageIndex;
+            if (item.type === 'image') {
+              let imageUrl = null;
+              const keptUrl = typeof item.imageUrl === 'string' ? item.imageUrl : null;
+              if (keptUrl && knownImageUrls.has(keptUrl)) {
+                imageUrl = keptUrl;
+              } else if (uploadedImages[newFileCursor] !== undefined) {
+                imageUrl = uploadedImages[newFileCursor];
+                newFileCursor++;
               } else {
-                console.warn(`Image index ${imageIndex} not found in uploaded images`);
+                console.warn(`No photo found for image section ${idx + 1}`);
+              }
+              if (imageUrl) processedItem.imageUrl = imageUrl;
+              if (item.caption !== undefined) {
+                processedItem.caption = String(item.caption);
+              } else if (imageUrl && captionByUrl.has(imageUrl)) {
+                processedItem.caption = captionByUrl.get(imageUrl);
               }
             } else if (item.type === 'content' && item.content !== undefined) {
               processedItem.content = item.content;
             }
 
             return processedItem;
+          });
+
+          // Keep the images array in the same order as the sections, then any
+          // older photos no section uses (nothing is deleted from storage here).
+          const orderedUrls = [];
+          processedItems.forEach((it) => {
+            if (it.type === 'image' && it.imageUrl && !orderedUrls.includes(it.imageUrl)) {
+              orderedUrls.push(it.imageUrl);
+            }
+          });
+          const leftover = allImages.filter((u) => !orderedUrls.includes(u));
+          updates.images = [...orderedUrls, ...leftover];
+          processedItems.forEach((it) => {
+            if (it.type === 'image' && it.imageUrl) it.imageIndex = updates.images.indexOf(it.imageUrl);
           });
         } else if (content) {
           // Fallback: if items not provided but content is, create items from content
