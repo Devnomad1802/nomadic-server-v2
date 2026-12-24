@@ -1,6 +1,15 @@
 import { CoverImages } from "../models/index.js";
 import { deleteMultipleFromS3, uploadCoverImagesToS3 } from "../middlewares/index.js";
 
+// Keep only links a banner can safely open: a site path ("/trips/x") or an
+// https:// URL. Anything else (javascript:, //host, http:) becomes "".
+const cleanBannerLink = (v) => {
+  const s = typeof v === "string" ? v.trim().slice(0, 500) : "";
+  if (s.startsWith("/") && !s.startsWith("//")) return s;
+  if (/^https:\/\/[^\s]+$/i.test(s)) return s;
+  return "";
+};
+
 export const addCoverImage = async (req, res) => {
   // No need to specify fields since the new middleware handles any field names
   const fields = [];
@@ -54,7 +63,19 @@ export const addCoverImage = async (req, res) => {
       }
 
       // Extract additional fields from request body
-      const { homeLink, toggle, existingHomeUrls, categorySectionTitle, categorySectionSubtitle } = req.body;
+      const { homeLink, toggle, existingHomeUrls, homeLinks, categorySectionTitle, categorySectionSubtitle } = req.body;
+
+      // Optional per-image links, sent as a JSON array in the same order as
+      // the final home images (kept images first, then new uploads).
+      let parsedHomeLinks = null;
+      if (homeLinks !== undefined) {
+        try {
+          const arr = JSON.parse(homeLinks);
+          if (Array.isArray(arr)) parsedHomeLinks = arr.map(cleanBannerLink);
+        } catch (e) {
+          console.error("Error parsing homeLinks:", e);
+        }
+      }
 
       // Parse existingHomeUrls if it's a JSON string
       let existingUrls = [];
@@ -87,6 +108,13 @@ export const addCoverImage = async (req, res) => {
             });
           }
 
+          // Keep each saved link with its image when images are added or
+          // removed and no new link list was sent.
+          if (!parsedHomeLinks) {
+            const oldLinks = {};
+            (coverImage.home || []).forEach((u, i) => { oldLinks[u] = (coverImage.homeLinks || [])[i] || ""; });
+            coverImage.homeLinks = mergedHomeImages.map((u) => oldLinks[u] || "");
+          }
           coverImage.home = mergedHomeImages;
         }
 
@@ -124,6 +152,10 @@ export const addCoverImage = async (req, res) => {
         if (footer && footer.trim() !== "") coverImage.footer = footer;
         if (aboutSection && aboutSection.trim() !== "")
           coverImage.aboutSection = aboutSection;
+        if (parsedHomeLinks) {
+          const count = (coverImage.home || []).length;
+          coverImage.homeLinks = Array.from({ length: count }, (_, i) => parsedHomeLinks[i] || "");
+        }
         if (homeLink !== undefined) coverImage.homeLink = homeLink;
         if (toggle !== undefined) coverImage.toggle = toggle;
         if (categorySectionTitle !== undefined) coverImage.categorySectionTitle = categorySectionTitle;
@@ -146,6 +178,7 @@ export const addCoverImage = async (req, res) => {
           blog,
           footer,
           aboutSection,
+          homeLinks: mergedHomeImages.map((_, i) => (parsedHomeLinks && parsedHomeLinks[i]) || ""),
           homeLink,
           toggle,
           categorySectionTitle: categorySectionTitle || "",
