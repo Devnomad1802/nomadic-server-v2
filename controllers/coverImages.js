@@ -16,6 +16,37 @@ export const cleanBannerText = (v) => {
   return v.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
 };
 
+export const cleanBannerField = (v, maxLen = 120) => {
+  if (typeof v !== "string") return "";
+  return v.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen);
+};
+
+export const cleanBannerButtonLabel = (v) => {
+  const s = cleanBannerField(v, 40);
+  return s || "Book now";
+};
+
+export const cleanBannerBool = (v) => v === true || v === "true" || v === 1 || v === "1";
+
+const parseJsonArray = (raw, label, mapper) => {
+  if (raw === undefined) return null;
+  try {
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) return arr.map(mapper);
+  } catch (e) {
+    console.error(`Error parsing ${label}:`, e);
+  }
+  return null;
+};
+
+const preserveByUrl = (oldUrls, oldValues, mergedUrls, fallback = "") => {
+  const map = {};
+  (oldUrls || []).forEach((u, i) => {
+    map[u] = Array.isArray(oldValues) && oldValues[i] !== undefined ? oldValues[i] : fallback;
+  });
+  return mergedUrls.map((u) => (map[u] !== undefined ? map[u] : fallback));
+};
+
 export const addCoverImage = async (req, res) => {
   // No need to specify fields since the new middleware handles any field names
   const fields = [];
@@ -69,29 +100,32 @@ export const addCoverImage = async (req, res) => {
       }
 
       // Extract additional fields from request body
-      const { homeLink, toggle, existingHomeUrls, homeLinks, homeTexts, categorySectionTitle, categorySectionSubtitle } = req.body;
+      const {
+        homeLink,
+        toggle,
+        existingHomeUrls,
+        homeLinks,
+        homeTexts,
+        homeEyebrows,
+        homeHeadlines,
+        homeHighlights,
+        homeFacts,
+        homeButtonLabels,
+        homeShowPrices,
+        categorySectionTitle,
+        categorySectionSubtitle,
+      } = req.body;
 
-      // Optional per-image links & text, sent as JSON arrays in the same order
-      // as the final home images (kept images first, then new uploads).
-      let parsedHomeLinks = null;
-      if (homeLinks !== undefined) {
-        try {
-          const arr = JSON.parse(homeLinks);
-          if (Array.isArray(arr)) parsedHomeLinks = arr.map(cleanBannerLink);
-        } catch (e) {
-          console.error("Error parsing homeLinks:", e);
-        }
-      }
-
-      let parsedHomeTexts = null;
-      if (homeTexts !== undefined) {
-        try {
-          const arr = JSON.parse(homeTexts);
-          if (Array.isArray(arr)) parsedHomeTexts = arr.map(cleanBannerText);
-        } catch (e) {
-          console.error("Error parsing homeTexts:", e);
-        }
-      }
+      // Optional per-image links, legacy text, and trip hero fields, sent as JSON
+      // arrays in the same order as the final home images (kept first, then new).
+      const parsedHomeLinks = parseJsonArray(homeLinks, "homeLinks", cleanBannerLink);
+      const parsedHomeTexts = parseJsonArray(homeTexts, "homeTexts", cleanBannerText);
+      const parsedHomeEyebrows = parseJsonArray(homeEyebrows, "homeEyebrows", (v) => cleanBannerField(v, 100));
+      const parsedHomeHeadlines = parseJsonArray(homeHeadlines, "homeHeadlines", (v) => cleanBannerField(v, 120));
+      const parsedHomeHighlights = parseJsonArray(homeHighlights, "homeHighlights", (v) => cleanBannerField(v, 120));
+      const parsedHomeFacts = parseJsonArray(homeFacts, "homeFacts", (v) => cleanBannerField(v, 180));
+      const parsedHomeButtonLabels = parseJsonArray(homeButtonLabels, "homeButtonLabels", cleanBannerButtonLabel);
+      const parsedHomeShowPrices = parseJsonArray(homeShowPrices, "homeShowPrices", cleanBannerBool);
 
       // Parse existingHomeUrls if it's a JSON string
       let existingUrls = [];
@@ -124,18 +158,16 @@ export const addCoverImage = async (req, res) => {
             });
           }
 
-          // Keep each saved link and text with its image when images are added
+          // Keep each saved per-banner field with its image when images are added
           // or removed and no new array was sent.
-          if (!parsedHomeLinks) {
-            const oldLinks = {};
-            (coverImage.home || []).forEach((u, i) => { oldLinks[u] = (coverImage.homeLinks || [])[i] || ""; });
-            coverImage.homeLinks = mergedHomeImages.map((u) => oldLinks[u] || "");
-          }
-          if (!parsedHomeTexts) {
-            const oldTexts = {};
-            (coverImage.home || []).forEach((u, i) => { oldTexts[u] = (coverImage.homeTexts || [])[i] || ""; });
-            coverImage.homeTexts = mergedHomeImages.map((u) => oldTexts[u] || "");
-          }
+          if (!parsedHomeLinks) coverImage.homeLinks = preserveByUrl(coverImage.home, coverImage.homeLinks, mergedHomeImages, "");
+          if (!parsedHomeTexts) coverImage.homeTexts = preserveByUrl(coverImage.home, coverImage.homeTexts, mergedHomeImages, "");
+          if (!parsedHomeEyebrows) coverImage.homeEyebrows = preserveByUrl(coverImage.home, coverImage.homeEyebrows, mergedHomeImages, "");
+          if (!parsedHomeHeadlines) coverImage.homeHeadlines = preserveByUrl(coverImage.home, coverImage.homeHeadlines, mergedHomeImages, "");
+          if (!parsedHomeHighlights) coverImage.homeHighlights = preserveByUrl(coverImage.home, coverImage.homeHighlights, mergedHomeImages, "");
+          if (!parsedHomeFacts) coverImage.homeFacts = preserveByUrl(coverImage.home, coverImage.homeFacts, mergedHomeImages, "");
+          if (!parsedHomeButtonLabels) coverImage.homeButtonLabels = preserveByUrl(coverImage.home, coverImage.homeButtonLabels, mergedHomeImages, "Book now");
+          if (!parsedHomeShowPrices) coverImage.homeShowPrices = preserveByUrl(coverImage.home, coverImage.homeShowPrices, mergedHomeImages, false);
           coverImage.home = mergedHomeImages;
         }
 
@@ -173,14 +205,15 @@ export const addCoverImage = async (req, res) => {
         if (footer && footer.trim() !== "") coverImage.footer = footer;
         if (aboutSection && aboutSection.trim() !== "")
           coverImage.aboutSection = aboutSection;
-        if (parsedHomeLinks) {
-          const count = (coverImage.home || []).length;
-          coverImage.homeLinks = Array.from({ length: count }, (_, i) => parsedHomeLinks[i] || "");
-        }
-        if (parsedHomeTexts) {
-          const count = (coverImage.home || []).length;
-          coverImage.homeTexts = Array.from({ length: count }, (_, i) => parsedHomeTexts[i] || "");
-        }
+        const count = (coverImage.home || []).length;
+        if (parsedHomeLinks) coverImage.homeLinks = Array.from({ length: count }, (_, i) => parsedHomeLinks[i] || "");
+        if (parsedHomeTexts) coverImage.homeTexts = Array.from({ length: count }, (_, i) => parsedHomeTexts[i] || "");
+        if (parsedHomeEyebrows) coverImage.homeEyebrows = Array.from({ length: count }, (_, i) => parsedHomeEyebrows[i] || "");
+        if (parsedHomeHeadlines) coverImage.homeHeadlines = Array.from({ length: count }, (_, i) => parsedHomeHeadlines[i] || "");
+        if (parsedHomeHighlights) coverImage.homeHighlights = Array.from({ length: count }, (_, i) => parsedHomeHighlights[i] || "");
+        if (parsedHomeFacts) coverImage.homeFacts = Array.from({ length: count }, (_, i) => parsedHomeFacts[i] || "");
+        if (parsedHomeButtonLabels) coverImage.homeButtonLabels = Array.from({ length: count }, (_, i) => parsedHomeButtonLabels[i] || "Book now");
+        if (parsedHomeShowPrices) coverImage.homeShowPrices = Array.from({ length: count }, (_, i) => Boolean(parsedHomeShowPrices[i]));
         if (homeLink !== undefined) coverImage.homeLink = homeLink;
         if (toggle !== undefined) coverImage.toggle = toggle;
         if (categorySectionTitle !== undefined) coverImage.categorySectionTitle = categorySectionTitle;
@@ -205,6 +238,12 @@ export const addCoverImage = async (req, res) => {
           aboutSection,
           homeLinks: mergedHomeImages.map((_, i) => (parsedHomeLinks && parsedHomeLinks[i]) || ""),
           homeTexts: mergedHomeImages.map((_, i) => (parsedHomeTexts && parsedHomeTexts[i]) || ""),
+          homeEyebrows: mergedHomeImages.map((_, i) => (parsedHomeEyebrows && parsedHomeEyebrows[i]) || ""),
+          homeHeadlines: mergedHomeImages.map((_, i) => (parsedHomeHeadlines && parsedHomeHeadlines[i]) || ""),
+          homeHighlights: mergedHomeImages.map((_, i) => (parsedHomeHighlights && parsedHomeHighlights[i]) || ""),
+          homeFacts: mergedHomeImages.map((_, i) => (parsedHomeFacts && parsedHomeFacts[i]) || ""),
+          homeButtonLabels: mergedHomeImages.map((_, i) => (parsedHomeButtonLabels && parsedHomeButtonLabels[i]) || "Book now"),
+          homeShowPrices: mergedHomeImages.map((_, i) => Boolean(parsedHomeShowPrices && parsedHomeShowPrices[i])),
           homeLink,
           toggle,
           categorySectionTitle: categorySectionTitle || "",
