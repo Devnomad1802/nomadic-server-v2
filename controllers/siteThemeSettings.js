@@ -5,6 +5,7 @@ import {
   getSiteThemeMeta,
   getSiteThemeSettings,
   invalidateSiteThemeSettingsCache,
+  triggerWebsiteThemeRevalidate,
 } from "../services/siteThemes.js";
 
 // GET /api/site-theme — PUBLIC. Minimal payload for the website.
@@ -70,10 +71,14 @@ export const updateSiteThemeSettings = async (req, res) => {
     invalidateSiteThemeSettingsCache();
   }
 
+  const nextNormalized = normalizeSiteTheme(s.siteTheme);
+  const revalidation = await triggerWebsiteThemeRevalidate(nextNormalized);
+
   return res.json({
     ok: true,
-    siteTheme: normalizeSiteTheme(s.siteTheme),
+    siteTheme: nextNormalized,
     themes: SITE_THEMES,
+    revalidated: !!revalidation.ok,
     updatedAt: s.updatedAt || null,
     updatedByEmail: s.updatedByEmail || "",
     auditLog: (s.auditLog || []).slice(-20).reverse(),

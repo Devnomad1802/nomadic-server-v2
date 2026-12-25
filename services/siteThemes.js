@@ -2,44 +2,45 @@ import { SiteThemeSettings } from "../models/siteThemeSettings.js";
 
 /**
  * Registry of supported site-wide colour themes.
- * Brand orange stays across every theme (Midnight lifts main to #E9622F for AA contrast).
+ * All 6 themes are light, calm, and share brand orange (#CF4A2C / hover #B83F23)
+ * with warm charcoal ink (#221C17 / #4A423B). Any legacy/unknown ID falls back to "classic".
  */
 export const SITE_THEMES = [
   {
     id: "classic",
     label: "Terracotta Classic",
-    description: "Warm cream surfaces, deep espresso ink, and brand terracotta orange.",
-    swatches: ["#FFFDF9", "#FBF6EE", "#221C17", "#CF4A2C"],
-  },
-  {
-    id: "monsoon",
-    label: "Monsoon Teal",
-    description: "Crisp mist-tinted backgrounds with deep teal headings and brand orange accents.",
-    swatches: ["#F7FBFA", "#EAF4F2", "#12302E", "#1F6F6B", "#CF4A2C"],
-  },
-  {
-    id: "desert",
-    label: "Desert Sand",
-    description: "Sun-warmed sand surfaces, umber headings, gold accent, and brand orange.",
-    swatches: ["#FBF5EA", "#F3E6D0", "#3B2A1E", "#C8941E", "#CF4A2C"],
-  },
-  {
-    id: "midnight",
-    label: "Midnight",
-    description: "Rich warm dark mode with high-contrast cream ink and lifted brand orange.",
-    swatches: ["#16130F", "#221C17", "#F4EEE4", "#E9622F"],
-  },
-  {
-    id: "slate",
-    label: "Himalayan Slate",
-    description: "Clean cool-stone neutrals with slate headings, steel-blue accent, and brand orange.",
-    swatches: ["#F6F8FA", "#EAEFF4", "#1E2A36", "#3D6B8A", "#CF4A2C"],
+    description: "Warm cream canvas, deep cream footer, and brand terracotta orange.",
+    swatches: ["#FFFDF9", "#FBF6EE", "#F2E9DB", "#CF4A2C"],
   },
   {
     id: "charcoal",
     label: "Charcoal & White",
-    description: "Minimal pure white and neutral charcoal greys with brand orange highlights.",
-    swatches: ["#FFFFFF", "#F5F5F4", "#1F1F1F", "#CF4A2C"],
+    description: "Crisp white pages, stone-grey bands, warm charcoal ink, and orange accents.",
+    swatches: ["#FFFFFF", "#F5F5F3", "#EFEEEB", "#CF4A2C"],
+  },
+  {
+    id: "sage",
+    label: "Sage Linen",
+    description: "Soft botanical linen with calm sage-tinted bands and brand orange.",
+    swatches: ["#F6F8F3", "#E8EFE3", "#E1EADB", "#CF4A2C"],
+  },
+  {
+    id: "peach",
+    label: "Peach Cream",
+    description: "Light sun-washed peach neutrals with warm blush footer and orange CTAs.",
+    swatches: ["#FFF7F2", "#FCEADF", "#F8E3D6", "#CF4A2C"],
+  },
+  {
+    id: "coastal",
+    label: "Coastal Mist",
+    description: "Airy sea-mist whites, cool aqua-tinted bands, and crisp terracotta orange.",
+    swatches: ["#F5F9F9", "#E3EFEF", "#DCEBEB", "#CF4A2C"],
+  },
+  {
+    id: "desert",
+    label: "Desert Sand",
+    description: "Warm sandstone surfaces, parchment footer, decorative gold, and brand orange.",
+    swatches: ["#FBF6EC", "#F4E9D4", "#F0E4CC", "#CF4A2C"],
   },
 ];
 
@@ -74,4 +75,34 @@ export const getSiteThemeSettings = async ({ fresh = false } = {}) => {
   }
   _cache = { at: now, doc };
   return doc;
+};
+
+/**
+ * Notify the Next.js website to purge cached `site-theme` tag and root layout
+ * immediately after an admin update. Safe no-op when env vars are unset.
+ */
+export const triggerWebsiteThemeRevalidate = async (siteTheme) => {
+  const url = process.env.WEBSITE_REVALIDATE_URL || "";
+  const secret = process.env.REVALIDATE_SECRET || "";
+  if (!url || !secret) return { ok: false, skipped: true };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-revalidate-secret": secret,
+      },
+      body: JSON.stringify({ tag: "site-theme", siteTheme }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    clearTimeout(timer);
+    console.warn("triggerWebsiteThemeRevalidate failed:", err?.message || err);
+    return { ok: false, error: err?.message || "network_error" };
+  }
 };
