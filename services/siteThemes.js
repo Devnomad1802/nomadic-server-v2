@@ -18,6 +18,18 @@ export const SITE_THEMES = [
     description: "Crisp white pages, stone-grey bands, warm charcoal ink, and orange accents.",
     swatches: ["#FFFFFF", "#F5F5F3", "#EFEEEB", "#CF4A2C"],
   },
+  {
+    id: "ivory",
+    label: "Ivory & Stone",
+    description: "Soft ivory pages, warm stone bands and footer, charcoal ink, and orange accents.",
+    swatches: ["#FFFDF8", "#F3F0EA", "#E7E2D9", "#CF4A2C"],
+  },
+  {
+    id: "navy",
+    label: "Navy & White",
+    description: "Pure white pages, cool mist bands and footer, deep navy ink, and orange accents.",
+    swatches: ["#FFFFFF", "#F2F5F8", "#1E2A3A", "#CF4A2C"],
+  },
 ];
 
 export const VALID_SITE_THEME_IDS = new Set(SITE_THEMES.map((t) => t.id));
