@@ -1,6 +1,21 @@
 import { CoverImages } from "../models/index.js";
 import { deleteMultipleFromS3, uploadCoverImagesToS3 } from "../middlewares/index.js";
 
+// Keep only links a banner can safely open: a site path ("/trips/x") or an
+// https:// URL. Anything else (javascript:, //host, http:) becomes "".
+export const cleanBannerLink = (v) => {
+  const s = typeof v === "string" ? v.trim().slice(0, 500) : "";
+  if (s.startsWith("/") && !s.startsWith("//")) return s;
+  if (/^https:\/\/[^\s]+$/i.test(s)) return s;
+  return "";
+};
+
+// Optional short banner overlay text. Empty string means photo-only (default).
+export const cleanBannerText = (v) => {
+  if (typeof v !== "string") return "";
+  return v.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+};
+
 export const addCoverImage = async (req, res) => {
   // No need to specify fields since the new middleware handles any field names
   const fields = [];
@@ -54,7 +69,29 @@ export const addCoverImage = async (req, res) => {
       }
 
       // Extract additional fields from request body
-      const { homeLink, toggle, existingHomeUrls, categorySectionTitle, categorySectionSubtitle } = req.body;
+      const { homeLink, toggle, existingHomeUrls, homeLinks, homeTexts, categorySectionTitle, categorySectionSubtitle } = req.body;
+
+      // Optional per-image links & text, sent as JSON arrays in the same order
+      // as the final home images (kept images first, then new uploads).
+      let parsedHomeLinks = null;
+      if (homeLinks !== undefined) {
+        try {
+          const arr = JSON.parse(homeLinks);
+          if (Array.isArray(arr)) parsedHomeLinks = arr.map(cleanBannerLink);
+        } catch (e) {
+          console.error("Error parsing homeLinks:", e);
+        }
+      }
+
+      let parsedHomeTexts = null;
+      if (homeTexts !== undefined) {
+        try {
+          const arr = JSON.parse(homeTexts);
+          if (Array.isArray(arr)) parsedHomeTexts = arr.map(cleanBannerText);
+        } catch (e) {
+          console.error("Error parsing homeTexts:", e);
+        }
+      }
 
       // Parse existingHomeUrls if it's a JSON string
       let existingUrls = [];
@@ -87,6 +124,18 @@ export const addCoverImage = async (req, res) => {
             });
           }
 
+          // Keep each saved link and text with its image when images are added
+          // or removed and no new array was sent.
+          if (!parsedHomeLinks) {
+            const oldLinks = {};
+            (coverImage.home || []).forEach((u, i) => { oldLinks[u] = (coverImage.homeLinks || [])[i] || ""; });
+            coverImage.homeLinks = mergedHomeImages.map((u) => oldLinks[u] || "");
+          }
+          if (!parsedHomeTexts) {
+            const oldTexts = {};
+            (coverImage.home || []).forEach((u, i) => { oldTexts[u] = (coverImage.homeTexts || [])[i] || ""; });
+            coverImage.homeTexts = mergedHomeImages.map((u) => oldTexts[u] || "");
+          }
           coverImage.home = mergedHomeImages;
         }
 
@@ -124,6 +173,14 @@ export const addCoverImage = async (req, res) => {
         if (footer && footer.trim() !== "") coverImage.footer = footer;
         if (aboutSection && aboutSection.trim() !== "")
           coverImage.aboutSection = aboutSection;
+        if (parsedHomeLinks) {
+          const count = (coverImage.home || []).length;
+          coverImage.homeLinks = Array.from({ length: count }, (_, i) => parsedHomeLinks[i] || "");
+        }
+        if (parsedHomeTexts) {
+          const count = (coverImage.home || []).length;
+          coverImage.homeTexts = Array.from({ length: count }, (_, i) => parsedHomeTexts[i] || "");
+        }
         if (homeLink !== undefined) coverImage.homeLink = homeLink;
         if (toggle !== undefined) coverImage.toggle = toggle;
         if (categorySectionTitle !== undefined) coverImage.categorySectionTitle = categorySectionTitle;
@@ -146,6 +203,8 @@ export const addCoverImage = async (req, res) => {
           blog,
           footer,
           aboutSection,
+          homeLinks: mergedHomeImages.map((_, i) => (parsedHomeLinks && parsedHomeLinks[i]) || ""),
+          homeTexts: mergedHomeImages.map((_, i) => (parsedHomeTexts && parsedHomeTexts[i]) || ""),
           homeLink,
           toggle,
           categorySectionTitle: categorySectionTitle || "",

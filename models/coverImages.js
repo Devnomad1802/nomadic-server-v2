@@ -2,6 +2,12 @@ import mongoose from "mongoose";
 
 const coverImageSchema = mongoose.Schema({
   home: [{ type: String, required: false }], // Changed to array for multiple images
+  // Optional click-through link for each home image, same order as `home`.
+  // "" = no link. Only site paths ("/trips/...") or https:// URLs are stored.
+  homeLinks: [{ type: String, default: "" }],
+  // Optional short text overlaid on each home image, same order as `home`.
+  // "" = photo-only (default).
+  homeTexts: [{ type: String, default: "" }],
   homeVideo: { type: String, required: false }, // Added homeVideo field
   allPakeges: { type: String, required: false },
   blog: { type: String, required: false },
