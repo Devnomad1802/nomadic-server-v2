@@ -29,9 +29,11 @@ const travelPartnerSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true }, // e.g. "Agoda"
     slug: { type: String, required: true, unique: true, index: true, lowercase: true, trim: true },
-    category: { type: String, enum: TRAVEL_PARTNER_CATEGORIES, default: "other", index: true },
-    tagline: { type: String, default: "", trim: true }, // short one-liner
-    description: { type: String, default: "", trim: true }, // short paragraph
+    category: { type: String, default: "other", index: true, trim: true, lowercase: true },
+    tagline: { type: String, default: "", trim: true }, // short one-liner (legacy fallback)
+    description: { type: String, default: "", trim: true }, // short paragraph (legacy fallback)
+    whyRecommend: { type: String, default: "", trim: true }, // 1-2 line curated recommendation note
+    bestFor: { type: String, default: "", trim: true }, // optional short tag, e.g. "Long flights"
     affiliateUrl: { type: String, required: true, trim: true }, // the outbound link
     ctaLabel: { type: String, default: "", trim: true }, // e.g. "Book hotels"
     logoUrl: { type: String, default: "" }, // uploaded or pasted image URL (public)

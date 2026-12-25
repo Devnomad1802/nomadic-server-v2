@@ -13,6 +13,11 @@ import {
   adminUpdatePartner,
   adminDeletePartner,
   adminReorderPartners,
+  adminListCategories,
+  adminCreateCategory,
+  adminUpdateCategory,
+  adminDeleteCategory,
+  adminReorderCategories,
 } from "../controllers/travelPartners.js";
 
 // ── Public ──
@@ -32,6 +37,12 @@ export const travelPartnersAdminRoutes = Router();
 travelPartnersAdminRoutes.get("/", isAdmin, catchAsync(adminListPartners));
 travelPartnersAdminRoutes.post("/", isAdmin, catchAsync(adminCreatePartner));
 travelPartnersAdminRoutes.post("/reorder", isAdmin, catchAsync(adminReorderPartners));
+// Category management routes MUST be mounted before /:id.
+travelPartnersAdminRoutes.get("/categories", isAdmin, catchAsync(adminListCategories));
+travelPartnersAdminRoutes.post("/categories", isAdmin, catchAsync(adminCreateCategory));
+travelPartnersAdminRoutes.post("/categories/reorder", isAdmin, catchAsync(adminReorderCategories));
+travelPartnersAdminRoutes.patch("/categories/:id", isAdmin, catchAsync(adminUpdateCategory));
+travelPartnersAdminRoutes.delete("/categories/:id", isAdmin, catchAsync(adminDeleteCategory));
 travelPartnersAdminRoutes.get("/:id", isAdmin, catchAsync(adminGetPartner));
 travelPartnersAdminRoutes.patch("/:id", isAdmin, catchAsync(adminUpdatePartner));
 travelPartnersAdminRoutes.delete("/:id", isAdmin, catchAsync(adminDeletePartner));

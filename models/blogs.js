@@ -24,6 +24,8 @@ const userSchema = mongoose.Schema({
   metaDescription: { type: String, required: false, default: "" },
   seoSlug: { type: String, required: false, default: "" },
   seoTitle: { type: String, required: false, default: "" },
+  // Optional curated Travel Essentials shown in "What we packed for this trip" (max 3).
+  recommendedEssentials: [{ type: mongoose.Schema.Types.ObjectId, ref: "TravelPartner" }],
   // Publication state. "published" is live on the public site; "draft" is
   // admin-only. Default published so every legacy blog (no status) stays live.
   status: { type: String, enum: ["draft", "published"], default: "published", index: true },

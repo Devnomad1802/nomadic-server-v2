@@ -2,12 +2,54 @@
 // Public: list published partners + outbound-click attribution.
 // Admin: full CRUD (behind isAdmin at the route layer). Logos go to public S3
 // via the shared uploadFilesToS3 middleware; optional pasted URL also accepted.
-import { TravelPartner, TRAVEL_PARTNER_CATEGORIES } from "../models/index.js";
+import {
+  TravelPartner,
+  TravelEssentialCategory,
+  DEFAULT_ESSENTIAL_CATEGORIES,
+  TRAVEL_PARTNER_CATEGORIES,
+} from "../models/index.js";
 import { uploadFilesToS3, deleteFromS3 } from "../middlewares/s3Upload.js";
 
 const PUBLIC_FIELDS = "-createdBy -logoKey -__v -photos.key";
 
 const MAX_PHOTOS = 6;
+let _categoriesSeeded = false;
+
+export const normalizeCategorySlug = (val) => {
+  const s = String(val || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+  return s || "other";
+};
+
+export const sortCategories = (cats = []) =>
+  [...cats].sort(
+    (a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0) || String(a?.name || "").localeCompare(String(b?.name || ""))
+  );
+
+// Idempotently seed default + legacy category records once so existing items
+// resolve cleanly and admins start with sensible curated categories.
+export async function ensureDefaultCategories() {
+  if (_categoriesSeeded) return;
+  try {
+    await TravelEssentialCategory.bulkWrite(
+      DEFAULT_ESSENTIAL_CATEGORIES.map((cat) => ({
+        updateOne: {
+          filter: { slug: cat.slug },
+          update: { $setOnInsert: cat },
+          upsert: true,
+        },
+      })),
+      { ordered: false }
+    );
+    _categoriesSeeded = true;
+  } catch (e) {
+    // Non-fatal: let reads proceed with fallback data if DB throws transiently.
+    console.error("ensureDefaultCategories failed:", e?.message || e);
+  }
+}
 
 // Pasted photo URLs may arrive as an array, a JSON string, or a newline/comma list.
 const parsePhotoUrls = (val) => {
@@ -79,12 +121,25 @@ const toBool = (v) => v === true || v === "true" || v === "1" || v === 1;
 
 // ── PUBLIC ───────────────────────────────────────────────────────────────────
 // GET /api/travel-essentials — published partners only, in page order.
+// Also returns admin-managed active categories in sort order (backward compatible).
 export const listPublicPartners = async (_req, res) => {
-  const partners = await TravelPartner.find({ status: "published" })
-    .select(PUBLIC_FIELDS)
-    .sort({ featured: -1, order: 1, createdAt: -1 })
-    .lean();
-  res.json({ success: true, count: partners.length, data: partners });
+  await ensureDefaultCategories();
+  const [partners, categories] = await Promise.all([
+    TravelPartner.find({ status: "published" })
+      .select(PUBLIC_FIELDS)
+      .sort({ featured: -1, order: 1, createdAt: -1 })
+      .lean(),
+    TravelEssentialCategory.find({ isActive: { $ne: false } })
+      .select("name slug description order isActive isLegacy")
+      .sort({ order: 1, name: 1 })
+      .lean(),
+  ]);
+  res.json({
+    success: true,
+    count: partners.length,
+    data: partners,
+    categories: categories.length ? categories : sortCategories(DEFAULT_ESSENTIAL_CATEGORIES),
+  });
 };
 
 // POST /api/travel-essentials/:id/click — outbound attribution counter.
@@ -100,12 +155,14 @@ export const trackClick = async (req, res) => {
 };
 
 // ── ADMIN ────────────────────────────────────────────────────────────────────
-// GET /api/admin/travel-essentials — all partners (incl. drafts).
+// GET /api/admin/travel-essentials — all partners (incl. drafts) + categories.
 export const adminListPartners = async (_req, res) => {
-  const partners = await TravelPartner.find({})
-    .sort({ order: 1, createdAt: -1 })
-    .lean();
-  res.json({ success: true, count: partners.length, data: partners });
+  await ensureDefaultCategories();
+  const [partners, categories] = await Promise.all([
+    TravelPartner.find({}).sort({ order: 1, createdAt: -1 }).lean(),
+    TravelEssentialCategory.find({}).sort({ order: 1, name: 1 }).lean(),
+  ]);
+  res.json({ success: true, count: partners.length, data: partners, categories });
 };
 
 // GET /api/admin/travel-essentials/:id
@@ -121,10 +178,12 @@ const applyBody = (target, body, { partial } = { partial: false }) => {
   const set = (key, val) => { if (!partial || body[key] !== undefined) target[key] = val; };
   if (body.name !== undefined) target.name = String(body.name).trim();
   if (body.category !== undefined) {
-    target.category = TRAVEL_PARTNER_CATEGORIES.includes(body.category) ? body.category : "other";
+    target.category = normalizeCategorySlug(body.category || (TRAVEL_PARTNER_CATEGORIES[0] ? "other" : "other"));
   }
   set("tagline", String(body.tagline ?? "").trim());
   set("description", String(body.description ?? "").trim());
+  set("whyRecommend", String(body.whyRecommend ?? "").trim());
+  set("bestFor", String(body.bestFor ?? "").trim());
   if (body.affiliateUrl !== undefined) target.affiliateUrl = String(body.affiliateUrl).trim();
   set("ctaLabel", String(body.ctaLabel ?? "").trim());
   set("brandColor", String(body.brandColor ?? "").trim());
@@ -255,6 +314,89 @@ export const adminReorderPartners = async (req, res) => {
     items
       .filter((it) => it && it.id)
       .map((it) => TravelPartner.updateOne({ _id: it.id }, { $set: { order: Number(it.order) || 0 } }))
+  );
+  res.json({ success: true });
+};
+
+// ── ADMIN: DYNAMIC CATEGORIES ────────────────────────────────────────────────
+const uniqueCategorySlug = async (base, excludeId = null) => {
+  const slug = normalizeCategorySlug(base) || "category";
+  let candidate = slug;
+  for (let i = 2; ; i++) {
+    const clash = await TravelEssentialCategory.findOne({
+      slug: candidate,
+      ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    }).select("_id").lean();
+    if (!clash) return candidate;
+    candidate = `${slug}-${i}`;
+  }
+};
+
+export const adminListCategories = async (_req, res) => {
+  await ensureDefaultCategories();
+  const [categories, countsAgg] = await Promise.all([
+    TravelEssentialCategory.find({}).sort({ order: 1, name: 1 }).lean(),
+    TravelPartner.aggregate([{ $group: { _id: "$category", count: { $sum: 1 } } }]),
+  ]);
+  const counts = new Map(countsAgg.map((c) => [String(c._id || ""), c.count]));
+  const data = categories.map((c) => ({ ...c, productCount: counts.get(c.slug) || 0 }));
+  res.json({ success: true, count: data.length, data });
+};
+
+export const adminCreateCategory = async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  if (!name) return res.status(400).json({ success: false, message: "Category name is required" });
+  const slug = await uniqueCategorySlug(req.body?.slug || name);
+  const maxOrderDoc = await TravelEssentialCategory.findOne({}).sort({ order: -1 }).select("order").lean();
+  const order = req.body?.order !== undefined ? Number(req.body.order) || 0 : ((Number(maxOrderDoc?.order) || 0) + 10);
+  const created = await TravelEssentialCategory.create({
+    name,
+    slug,
+    description: String(req.body?.description || "").trim(),
+    order,
+    isActive: req.body?.isActive !== undefined ? toBool(req.body.isActive) : true,
+    isLegacy: false,
+  });
+  res.status(201).json({ success: true, data: created });
+};
+
+export const adminUpdateCategory = async (req, res) => {
+  const cat = await TravelEssentialCategory.findById(req.params.id);
+  if (!cat) return res.status(404).json({ success: false, message: "Category not found" });
+  if (req.body?.name !== undefined) {
+    const nextName = String(req.body.name || "").trim();
+    if (!nextName) return res.status(400).json({ success: false, message: "Category name cannot be empty" });
+    cat.name = nextName;
+  }
+  if (req.body?.description !== undefined) cat.description = String(req.body.description || "").trim();
+  if (req.body?.order !== undefined) cat.order = Number(req.body.order) || 0;
+  if (req.body?.isActive !== undefined) cat.isActive = toBool(req.body.isActive);
+  // Keep slug stable on rename so existing product references never break.
+  await cat.save();
+  res.json({ success: true, data: cat });
+};
+
+export const adminDeleteCategory = async (req, res) => {
+  const cat = await TravelEssentialCategory.findById(req.params.id).lean();
+  if (!cat) return res.status(404).json({ success: false, message: "Category not found" });
+  const usedCount = await TravelPartner.countDocuments({ category: cat.slug });
+  if (usedCount > 0) {
+    return res.status(409).json({
+      success: false,
+      message: `Cannot delete "${cat.name}" while ${usedCount} product(s) use it. Move or hide those products first.`,
+    });
+  }
+  await TravelEssentialCategory.findByIdAndDelete(req.params.id);
+  res.json({ success: true });
+};
+
+export const adminReorderCategories = async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (!items.length) return res.status(400).json({ success: false, message: "No categories to reorder" });
+  await Promise.all(
+    items
+      .filter((it) => it && it.id)
+      .map((it) => TravelEssentialCategory.updateOne({ _id: it.id }, { $set: { order: Number(it.order) || 0 } }))
   );
   res.json({ success: true });
 };
