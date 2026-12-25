@@ -2,8 +2,8 @@ import { SiteThemeSettings } from "../models/siteThemeSettings.js";
 
 /**
  * Registry of supported site-wide colour themes.
- * All 6 themes are light, calm, and share brand orange (#CF4A2C / hover #B83F23)
- * with warm charcoal ink (#221C17 / #4A423B). Any legacy/unknown ID falls back to "classic".
+ * Brand orange (#CF4A2C / hover #B83F23) and warm charcoal ink (#221C17 / #4A423B)
+ * stay identical across both themes. Any removed or unknown ID falls back to "classic".
  */
 export const SITE_THEMES = [
   {
@@ -17,30 +17,6 @@ export const SITE_THEMES = [
     label: "Charcoal & White",
     description: "Crisp white pages, stone-grey bands, warm charcoal ink, and orange accents.",
     swatches: ["#FFFFFF", "#F5F5F3", "#EFEEEB", "#CF4A2C"],
-  },
-  {
-    id: "sage",
-    label: "Sage Linen",
-    description: "Soft botanical linen with calm sage-tinted bands and brand orange.",
-    swatches: ["#F6F8F3", "#E8EFE3", "#E1EADB", "#CF4A2C"],
-  },
-  {
-    id: "peach",
-    label: "Peach Cream",
-    description: "Light sun-washed peach neutrals with warm blush footer and orange CTAs.",
-    swatches: ["#FFF7F2", "#FCEADF", "#F8E3D6", "#CF4A2C"],
-  },
-  {
-    id: "coastal",
-    label: "Coastal Mist",
-    description: "Airy sea-mist whites, cool aqua-tinted bands, and crisp terracotta orange.",
-    swatches: ["#F5F9F9", "#E3EFEF", "#DCEBEB", "#CF4A2C"],
-  },
-  {
-    id: "desert",
-    label: "Desert Sand",
-    description: "Warm sandstone surfaces, parchment footer, decorative gold, and brand orange.",
-    swatches: ["#FBF6EC", "#F4E9D4", "#F0E4CC", "#CF4A2C"],
   },
 ];
 

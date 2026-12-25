@@ -8,40 +8,40 @@ import {
 
 console.log("siteTheme self-check:");
 
-const expectedIds = ["classic", "charcoal", "sage", "peach", "coastal", "desert"];
+const expectedIds = ["classic", "charcoal"];
 assert.deepEqual(
   SITE_THEMES.map((t) => t.id),
   expectedIds,
-  "must expose all 6 light site themes in order with classic first"
+  "must expose exactly classic and charcoal in order"
 );
 for (const theme of SITE_THEMES) {
   assert.ok(theme.label && theme.description, `${theme.id} needs label and description`);
   assert.ok(Array.isArray(theme.swatches) && theme.swatches.length === 4, `${theme.id} needs 4 swatches`);
 }
-console.log("  ✓ registry includes all 6 light themes with metadata and swatches");
+console.log("  ✓ registry includes exactly classic and charcoal with metadata and swatches");
 
 for (const id of expectedIds) {
   assert.equal(isValidSiteTheme(id), true);
   assert.equal(isValidSiteTheme(` ${id} `), true);
 }
-for (const removed of ["midnight", "monsoon", "slate", "neon", "off", ""]) {
+for (const removed of ["sage", "peach", "coastal", "desert", "midnight", "monsoon", "slate", "neon", "off", ""]) {
   assert.equal(isValidSiteTheme(removed), false, `${removed} must be rejected`);
 }
 assert.equal(isValidSiteTheme(null), false);
 assert.equal(isValidSiteTheme({}), false);
-console.log("  ✓ isValidSiteTheme rejects removed (midnight/monsoon/slate) and invalid IDs");
+console.log("  ✓ isValidSiteTheme rejects all removed and invalid IDs");
 
-assert.equal(normalizeSiteTheme("sage"), "sage");
-assert.equal(normalizeSiteTheme(" coastal "), "coastal");
-assert.equal(normalizeSiteTheme("midnight"), "classic");
-assert.equal(normalizeSiteTheme("monsoon"), "classic");
-assert.equal(normalizeSiteTheme("slate"), "classic");
+assert.equal(normalizeSiteTheme("classic"), "classic");
+assert.equal(normalizeSiteTheme(" charcoal "), "charcoal");
+for (const removed of ["sage", "peach", "coastal", "desert", "midnight", "monsoon", "slate", "unknown"]) {
+  assert.equal(normalizeSiteTheme(removed), "classic", `${removed} must fall back to classic`);
+}
 assert.equal(normalizeSiteTheme(undefined), "classic");
 assert.equal(normalizeSiteTheme(123), "classic");
 console.log("  ✓ normalizeSiteTheme safely falls back removed/unknown IDs to classic");
 
-assert.equal(getSiteThemeMeta("peach").label, "Peach Cream");
-assert.equal(getSiteThemeMeta("desert").label, "Desert Sand");
+assert.equal(getSiteThemeMeta("charcoal").label, "Charcoal & White");
+assert.equal(getSiteThemeMeta("sage").id, "classic");
 assert.equal(getSiteThemeMeta("midnight").id, "classic");
 console.log("  ✓ getSiteThemeMeta resolves labels and falls back to classic");
 
