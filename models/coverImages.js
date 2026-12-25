@@ -8,6 +8,14 @@ const coverImageSchema = mongoose.Schema({
   // Optional short text overlaid on each home image, same order as `home`.
   // "" = photo-only (default).
   homeTexts: [{ type: String, default: "" }],
+  // Optional coded "trip hero" fields per home banner, same order as `home`.
+  // When `homeHeadlines[i]` is non-empty, the website renders the full trip hero.
+  homeEyebrows: [{ type: String, default: "" }],
+  homeHeadlines: [{ type: String, default: "" }],
+  homeHighlights: [{ type: String, default: "" }],
+  homeFacts: [{ type: String, default: "" }],
+  homeButtonLabels: [{ type: String, default: "Book now" }],
+  homeShowPrices: [{ type: Boolean, default: false }],
   homeVideo: { type: String, required: false }, // Added homeVideo field
   allPakeges: { type: String, required: false },
   blog: { type: String, required: false },
