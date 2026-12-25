@@ -1,5 +1,36 @@
+import mongoose from "mongoose";
 import { Blogs } from "../models/index.js";
 import { uploadFilesToS3, deleteMultipleFromS3, uploadBlogFilesToS3 } from "../middlewares/index.js";
+
+// Normalize blog-linked Travel Essentials IDs (unique valid ObjectIds, max 3).
+export const parseRecommendedEssentials = (val) => {
+  let arr = [];
+  if (Array.isArray(val)) arr = val;
+  else if (typeof val === "string") {
+    const s = val.trim();
+    if (!s) return [];
+    if (s.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(s);
+        arr = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        arr = [];
+      }
+    } else {
+      arr = s.split(",").map((x) => x.trim());
+    }
+  }
+  const seen = new Set();
+  const out = [];
+  for (const raw of arr) {
+    const id = String(raw?._id || raw || "").trim();
+    if (!id || seen.has(id) || !mongoose.Types.ObjectId.isValid(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= 3) break;
+  }
+  return out;
+};
 
 // Helper to clean up any files uploaded during the current request
 const cleanupUploadedFiles = async (req) => {
@@ -37,7 +68,7 @@ export const addBlog = async (req, res) => {
     }
 
     try {
-      const { title, location, author, authorRole, authorBio, content1, content2, items, content, metaDescription, seoSlug, seoTitle, status } = req.body;
+      const { title, location, author, authorRole, authorBio, content1, content2, items, content, metaDescription, seoSlug, seoTitle, status, recommendedEssentials } = req.body;
       // Only "draft" or "published" are valid; anything else (or missing) → published.
       const blogStatus = status === "draft" ? "draft" : "published";
 
@@ -150,6 +181,7 @@ export const addBlog = async (req, res) => {
         metaDescription: metaDescription !== undefined ? metaDescription : "",
         seoSlug: seoSlug !== undefined ? seoSlug : "",
         seoTitle: seoTitle !== undefined ? seoTitle : "",
+        recommendedEssentials: parseRecommendedEssentials(recommendedEssentials),
         status: blogStatus,
         Date: new Date(new Date().toUTCString()),
       });
@@ -199,7 +231,7 @@ export const updateBlog = async (req, res) => {
     try {
       const updates = {};
       const updateData = req.body;
-      const { title, location, author, authorRole, authorBio, content1, content2, items, content, metaDescription, seoSlug, seoTitle, status } = updateData;
+      const { title, location, author, authorRole, authorBio, content1, content2, items, content, metaDescription, seoSlug, seoTitle, status, recommendedEssentials } = updateData;
 
       // Conditionally add fields if they exist in the request body
       if (title !== undefined) updates.title = title;
@@ -214,6 +246,9 @@ export const updateBlog = async (req, res) => {
       if (seoTitle !== undefined) updates.seoTitle = seoTitle;
       // Publication state (publish a draft, or move a blog back to draft).
       if (status !== undefined) updates.status = status === "draft" ? "draft" : "published";
+      if (recommendedEssentials !== undefined) {
+        updates.recommendedEssentials = parseRecommendedEssentials(recommendedEssentials);
+      }
 
       // Process Banner_Image
       const oldFilesToDelete = [];
